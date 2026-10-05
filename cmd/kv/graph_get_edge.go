@@ -9,11 +9,9 @@ import (
 )
 
 type GraphGetEdgeCommand struct {
-	FromType string `arg:"" help:"Source entity type"`
-	FromID   string `arg:"" help:"Source entity ID"`
+	From     string `arg:"" help:"Source entity key"`
 	EdgeType string `arg:"" help:"Edge type"`
-	ToType   string `arg:"" help:"Target entity type"`
-	ToID     string `arg:"" help:"Target entity ID"`
+	To       string `arg:"" help:"Target entity key"`
 }
 
 func (c *GraphGetEdgeCommand) Run(ctx context.Context, g GlobalFlags) error {
@@ -24,10 +22,7 @@ func (c *GraphGetEdgeCommand) Run(ctx context.Context, g GlobalFlags) error {
 
 	gr := graph.New(store)
 
-	from := graph.NewNodeRef(c.FromID, c.FromType)
-	to := graph.NewNodeRef(c.ToID, c.ToType)
-
-	edge, exists, err := gr.GetEdge(ctx, from, c.EdgeType, to)
+	edge, exists, err := gr.GetEdge(ctx, c.From, c.EdgeType, c.To)
 	if err != nil {
 		return fmt.Errorf("failed to get edge: %w", err)
 	}

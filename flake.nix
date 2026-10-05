@@ -11,7 +11,13 @@
     };
   };
 
-  outputs = { self, nixpkgs, gitignore, version }:
+  outputs =
+    {
+      self,
+      nixpkgs,
+      gitignore,
+      version,
+    }:
     let
       allSystems = [
         "x86_64-linux" # 64-bit Intel/AMD Linux
@@ -20,47 +26,65 @@
         "aarch64-darwin" # 64-bit ARM macOS
       ];
 
-      forAllSystems = f: nixpkgs.lib.genAttrs allSystems (system: f {
-        system = system;
-        pkgs = import nixpkgs {
-          inherit system;
-          overlays = [
-            (final: prev: {
-              version = version.packages.${system}.default;
-            })
-          ];
-        };
-      });
+      forAllSystems =
+        f:
+        nixpkgs.lib.genAttrs allSystems (
+          system:
+          f {
+            system = system;
+            pkgs = import nixpkgs {
+              inherit system;
+              overlays = [
+                (final: prev: {
+                  version = version.packages.${system}.default;
+                })
+              ];
+            };
+          }
+        );
 
       # Build app.
-      app = { name, pkgs, system }: pkgs.buildGoModule {
-        name = name;
-        pname = name;
-        src = gitignore.lib.gitignoreSource ./.;
-        go = pkgs.go;
-        subPackages = [ "cmd/kv" ];
-        vendorHash = "sha256-bIox3vT4qyp1B5/63CiWZ2Xz54LJxfsfMvUbdYQY5Wc=";
-        env = {
-          CGO_ENABLED = 0;
+      app =
+        {
+          name,
+          pkgs,
+          system,
+        }:
+        pkgs.buildGoModule {
+          name = name;
+          pname = name;
+          src = gitignore.lib.gitignoreSource ./.;
+          go = pkgs.go_1_27;
+          subPackages = [ "cmd/kv" ];
+          vendorHash = "sha256-bIox3vT4qyp1B5/63CiWZ2Xz54LJxfsfMvUbdYQY5Wc=";
+          env = {
+            CGO_ENABLED = 0;
+          };
+          flags = [
+            "-trimpath"
+          ];
+          ldflags = [
+            "-s"
+            "-w"
+            "-extldflags -static"
+          ];
         };
-        flags = [
-          "-trimpath"
-        ];
-        ldflags = [
-          "-s"
-          "-w"
-          "-extldflags -static"
-        ];
-      };
 
       # Build Docker containers.
-      dockerUser = pkgs: pkgs.runCommand "user" { } ''
-        mkdir -p $out/etc
-        echo "user:x:1000:1000:user:/home/user:/bin/false" > $out/etc/passwd
-        echo "user:x:1000:" > $out/etc/group
-        echo "user:!:1::::::" > $out/etc/shadow
-      '';
-      dockerImage = { name, pkgs, system }:
+      dockerUser =
+        pkgs:
+        pkgs.runCommand "user" { } ''
+          mkdir -p $out/etc
+          echo "user:x:1000:1000:user:/home/user:/bin/false" > $out/etc/passwd
+          echo "user:x:1000:" > $out/etc/group
+          echo "user:!:1::::::" > $out/etc/shadow
+        '';
+      dockerImage =
+        {
+          name,
+          pkgs,
+          system,
+        }:
         let
           versionNumber = builtins.readFile ./.version;
         in
@@ -90,7 +114,7 @@
         # To visualize graph output.
         pkgs.graphviz
         # Go tooling.
-        pkgs.go
+        pkgs.go_1_27
         pkgs.gopls
         pkgs.golangci-lint
         pkgs.gosec
@@ -109,15 +133,32 @@
     in
     {
       # `nix build .#rqlite-docker-image` builds the Docker container.
-      packages = forAllSystems ({ system, pkgs }: {
-        default = app { name = name; pkgs = pkgs; system = system; };
-        docker-image = dockerImage { pkgs = pkgs; system = system; name = name; };
-      });
+      packages = forAllSystems (
+        { system, pkgs }: {
+          default = app {
+            name = name;
+            pkgs = pkgs;
+            system = system;
+          };
+          docker-image = dockerImage {
+            pkgs = pkgs;
+            system = system;
+            name = name;
+          };
+        }
+      );
       # `nix develop` provides a shell containing required tools.
-      devShells = forAllSystems ({ system, pkgs }: {
-        default = pkgs.mkShell {
-          buildInputs = (devTools { system = system; pkgs = pkgs; });
-        };
-      });
+      devShells = forAllSystems (
+        { system, pkgs }: {
+          default = pkgs.mkShell {
+            buildInputs = (
+              devTools {
+                system = system;
+                pkgs = pkgs;
+              }
+            );
+          };
+        }
+      );
     };
 }

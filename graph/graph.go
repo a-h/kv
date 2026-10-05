@@ -13,8 +13,8 @@ import (
 
 // Edge represents a relationship between two nodes.
 type Edge struct {
-	From NodeRef         `json:"from"`
-	To   NodeRef         `json:"to"`
+	From string          `json:"from"`
+	To   string          `json:"to"`
 	Type string          `json:"type"`
 	Data json.RawMessage `json:"data,omitempty"`
 }
@@ -24,44 +24,46 @@ func (e Edge) Key() string {
 	return buildEdgeKey(e.From, e.Type, e.To)
 }
 
-// NodeRef represents a reference to a node in the graph.
-type NodeRef struct {
-	ID   string `json:"id"`
-	Type string `json:"type"`
-}
-
-// Key returns a unique string key for this node reference.
-func (n NodeRef) Key() string {
-	return buildNodeRefKey(n.Type, n.ID)
-}
-
-// NewNodeRef creates a new NodeRef with the given type and ID.
-func NewNodeRef(id, nodeType string) NodeRef {
-	return NodeRef{ID: id, Type: nodeType}
-}
-
-// NewEdge creates a new Edge with the given parameters.
-func NewEdge(from, to NodeRef, edgeType string, data json.RawMessage) Edge {
-	return Edge{
-		From: from,
-		To:   to,
-		Type: edgeType,
-		Data: data,
+// DataAs unmarshals the edge's data into the given type.
+func (e Edge) DataAs[T any]() (value T, err error) {
+	if len(e.Data) == 0 {
+		return value, nil
 	}
+	err = json.Unmarshal(e.Data, &value)
+	return
+}
+
+// WithData returns a copy of the edge with data marshaled from the given value.
+func (e Edge) WithData[D any](data D) (Edge, error) {
+	b, err := json.Marshal(data)
+	if err != nil {
+		return e, fmt.Errorf("marshaling edge data: %w", err)
+	}
+	if string(b) == "null" {
+		return e, nil
+	}
+	e.Data = json.RawMessage(b)
+	return e, nil
+}
+
+// NewEdge constructs an Edge from full store keys.
+func NewEdge(from, edgeType, to string) Edge {
+	return Edge{From: from, To: to, Type: edgeType}
 }
 
 // EdgeRef is a lightweight reference to an edge, stored as individual keys.
 type EdgeRef struct {
-	Node     NodeRef `json:"node"`
-	EdgeType string  `json:"edgeType"`
+	Key      string `json:"key"`
+	EdgeType string `json:"edgeType"`
 }
 
 // Graph provides graph operations on top of a KV store.
 // This struct is safe for concurrent use as it only wraps the underlying store and paginator.
 type Graph struct {
-	store     kv.Store
-	paginator *kv.Paginator
-	// Maximum nodes to visit during traversal (prevents runaway operations).
+	store        kv.Store
+	paginator    *kv.Paginator
+	typeToPrefix map[string]string
+	// MaxTraversalNodes is the maximum nodes to visit during traversal (prevents runaway operations).
 	MaxTraversalNodes int
 }
 
@@ -78,32 +80,61 @@ func NewWithPaginator(paginator *kv.Paginator) *Graph {
 	return &Graph{
 		store:             paginator.Store,
 		paginator:         paginator,
-		MaxTraversalNodes: 100000, // Default max traversal nodes
+		typeToPrefix:      make(map[string]string),
+		MaxTraversalNodes: 100000,
 	}
+}
+
+// Register associates a Go type with a key prefix in the graph's registry.
+// If not registered, the prefix defaults to the type name followed by "/".
+func Register[T any](g *Graph, prefix string) {
+	var zero T
+	g.typeToPrefix[kv.TypeOf(zero)] = prefix
+}
+
+// prefixOf returns the registered prefix for T, or the type name + "/" if not registered.
+func (g *Graph) prefixOf[T any]() string {
+	var zero T
+	name := kv.TypeOf(zero)
+	if prefix, ok := g.typeToPrefix[name]; ok {
+		return prefix
+	}
+	return name + "/"
+}
+
+// Key builds a store key for the given type and short ID.
+// Uses the registered prefix, or the type name + "/" by default.
+func (g *Graph) Key[T any](id string) string {
+	return g.prefixOf[T]() + id
+}
+
+// ID strips the registered prefix from a store key to recover the short ID.
+func (g *Graph) ID[T any](key string) string {
+	return strings.TrimPrefix(key, g.prefixOf[T]())
+}
+
+// Get retrieves a node value from the store by key.
+func (g *Graph) Get[T any](ctx context.Context, key string) (value T, ok bool, err error) {
+	_, ok, err = g.store.Get(ctx, key, &value)
+	return
 }
 
 // AddEdge creates a directed edge from one node to another.
 func (g *Graph) AddEdge(ctx context.Context, edge Edge) error {
-	if edge.From.Type == "" || edge.From.ID == "" || edge.To.Type == "" || edge.To.ID == "" || edge.Type == "" {
+	if edge.From == "" || edge.To == "" || edge.Type == "" {
 		return fmt.Errorf("edge fields cannot be empty")
 	}
 
-	// Store the edge itself.
 	edgeKey := edge.Key()
-
-	// Store outgoing edge reference.
 	outgoingRefKey := buildOutgoingEdgeRefKey(edge.From, edge.Type, edge.To)
-
-	// Store incoming edge reference.
 	incomingRefKey := buildIncomingEdgeRefKey(edge.To, edge.Type, edge.From)
 
 	edgeRef := EdgeRef{
-		Node:     edge.To,
+		Key:      edge.To,
 		EdgeType: edge.Type,
 	}
-
 	incomingEdgeRef := EdgeRef{
-		Node:     edge.From,
+		Key:      edge.From,
 		EdgeType: edge.Type,
 	}
 
@@ -118,8 +149,8 @@ func (g *Graph) AddEdge(ctx context.Context, edge Edge) error {
 }
 
 // RemoveEdge removes a directed edge.
-func (g *Graph) RemoveEdge(ctx context.Context, from NodeRef, edgeType string, to NodeRef) error {
-	edge := NewEdge(from, to, edgeType, nil)
+func (g *Graph) RemoveEdge(ctx context.Context, from, edgeType, to string) error {
+	edge := Edge{From: from, To: to, Type: edgeType}
 	edgeKey := edge.Key()
 	outgoingRefKey := buildOutgoingEdgeRefKey(from, edgeType, to)
 	incomingRefKey := buildIncomingEdgeRefKey(to, edgeType, from)
@@ -135,9 +166,8 @@ func (g *Graph) RemoveEdge(ctx context.Context, from NodeRef, edgeType string, t
 }
 
 // GetEdge retrieves a specific edge.
-func (g *Graph) GetEdge(ctx context.Context, from NodeRef, edgeType string, to NodeRef) (edge Edge, ok bool, err error) {
-	searchEdge := Edge{From: from, Type: edgeType, To: to}
-	key := searchEdge.Key()
+func (g *Graph) GetEdge(ctx context.Context, from, edgeType, to string) (edge Edge, ok bool, err error) {
+	key := buildEdgeKey(from, edgeType, to)
 	_, ok, err = g.store.Get(ctx, key, &edge)
 	if err != nil {
 		return edge, false, err
@@ -146,13 +176,11 @@ func (g *Graph) GetEdge(ctx context.Context, from NodeRef, edgeType string, to N
 }
 
 // GetOutgoing returns an iterator that streams outgoing edges of a specific type from a node.
-func (g *Graph) GetOutgoing(ctx context.Context, node NodeRef, edgeType string) iter.Seq2[Edge, error] {
+func (g *Graph) GetOutgoing(ctx context.Context, key, edgeType string) iter.Seq2[Edge, error] {
 	return func(yield func(Edge, error) bool) {
-		prefix := buildOutgoingEdgeRefPrefix(node, edgeType)
+		prefix := buildOutgoingEdgeRefPrefix(key, edgeType)
 
-		// Use paginator to stream edge references in batches.
 		var edgeKeys []string
-		var edgeRefs []EdgeRef
 
 		for record, err := range g.paginator.GetPrefix(ctx, prefix) {
 			if err != nil {
@@ -160,7 +188,6 @@ func (g *Graph) GetOutgoing(ctx context.Context, node NodeRef, edgeType string) 
 				return
 			}
 
-			// Check context cancellation.
 			if err := ctx.Err(); err != nil {
 				yield(Edge{}, err)
 				return
@@ -168,33 +195,24 @@ func (g *Graph) GetOutgoing(ctx context.Context, node NodeRef, edgeType string) 
 
 			var edgeRef EdgeRef
 			if err := json.Unmarshal(record.Value, &edgeRef); err != nil {
-				// Skip malformed references.
 				continue
 			}
 
-			// Extract edge type from the key if we're in wildcard mode.
 			actualEdgeType := edgeType
 			if edgeType == "*" {
 				actualEdgeType = extractEdgeTypeFromKey(record.Key)
 			}
 
-			// Build the edge key for batch retrieval.
-			edge := Edge{From: node, Type: actualEdgeType, To: edgeRef.Node}
-			edgeKey := edge.Key()
-			edgeKeys = append(edgeKeys, edgeKey)
-			edgeRefs = append(edgeRefs, edgeRef)
+			edgeKeys = append(edgeKeys, buildEdgeKey(key, actualEdgeType, edgeRef.Key))
 
-			// Process batch when we reach the paginator limit.
 			if len(edgeKeys) >= g.paginator.Limit {
 				if !g.processBatchedEdges(ctx, edgeKeys, yield) {
 					return
 				}
 				edgeKeys = edgeKeys[:0]
-				edgeRefs = edgeRefs[:0]
 			}
 		}
 
-		// Process remaining edges.
 		if len(edgeKeys) > 0 {
 			g.processBatchedEdges(ctx, edgeKeys, yield)
 		}
@@ -202,11 +220,10 @@ func (g *Graph) GetOutgoing(ctx context.Context, node NodeRef, edgeType string) 
 }
 
 // GetIncoming returns an iterator that streams incoming edges of a specific type to a node.
-func (g *Graph) GetIncoming(ctx context.Context, node NodeRef, edgeType string) iter.Seq2[Edge, error] {
+func (g *Graph) GetIncoming(ctx context.Context, key, edgeType string) iter.Seq2[Edge, error] {
 	return func(yield func(Edge, error) bool) {
-		prefix := buildIncomingEdgeRefPrefix(node, edgeType)
+		prefix := buildIncomingEdgeRefPrefix(key, edgeType)
 
-		// Use paginator to stream edge references in batches.
 		var edgeKeys []string
 
 		for record, err := range g.paginator.GetPrefix(ctx, prefix) {
@@ -215,7 +232,6 @@ func (g *Graph) GetIncoming(ctx context.Context, node NodeRef, edgeType string) 
 				return
 			}
 
-			// Check context cancellation.
 			if err := ctx.Err(); err != nil {
 				yield(Edge{}, err)
 				return
@@ -223,22 +239,16 @@ func (g *Graph) GetIncoming(ctx context.Context, node NodeRef, edgeType string) 
 
 			var edgeRef EdgeRef
 			if err := json.Unmarshal(record.Value, &edgeRef); err != nil {
-				// Skip malformed references.
 				continue
 			}
 
-			// Extract edge type from the key if we're in wildcard mode.
 			actualEdgeType := edgeType
 			if edgeType == "*" {
 				actualEdgeType = extractEdgeTypeFromKey(record.Key)
 			}
 
-			// Build the edge key for batch retrieval.
-			edge := Edge{From: edgeRef.Node, Type: actualEdgeType, To: node}
-			edgeKey := edge.Key()
-			edgeKeys = append(edgeKeys, edgeKey)
+			edgeKeys = append(edgeKeys, buildEdgeKey(edgeRef.Key, actualEdgeType, key))
 
-			// Process batch when we reach the paginator limit.
 			if len(edgeKeys) >= g.paginator.Limit {
 				if !g.processBatchedEdges(ctx, edgeKeys, yield) {
 					return
@@ -247,7 +257,6 @@ func (g *Graph) GetIncoming(ctx context.Context, node NodeRef, edgeType string) 
 			}
 		}
 
-		// Process remaining edges.
 		if len(edgeKeys) > 0 {
 			g.processBatchedEdges(ctx, edgeKeys, yield)
 		}
@@ -255,26 +264,24 @@ func (g *Graph) GetIncoming(ctx context.Context, node NodeRef, edgeType string) 
 }
 
 // GetAllOutgoing returns an iterator that streams all outgoing edges from a node (all types).
-func (g *Graph) GetAllOutgoing(ctx context.Context, node NodeRef) iter.Seq2[Edge, error] {
-	return g.GetOutgoing(ctx, node, "*")
+func (g *Graph) GetAllOutgoing(ctx context.Context, key string) iter.Seq2[Edge, error] {
+	return g.GetOutgoing(ctx, key, "*")
 }
 
 // GetAllIncoming returns an iterator that streams all incoming edges to a node (all types).
-func (g *Graph) GetAllIncoming(ctx context.Context, node NodeRef) iter.Seq2[Edge, error] {
-	return g.GetIncoming(ctx, node, "*")
+func (g *Graph) GetAllIncoming(ctx context.Context, key string) iter.Seq2[Edge, error] {
+	return g.GetIncoming(ctx, key, "*")
 }
 
 // All returns an iterator that streams all edges in the graph.
 func (g *Graph) All(ctx context.Context) iter.Seq2[Edge, error] {
 	return func(yield func(Edge, error) bool) {
-		// Use paginator to stream all edge keys.
 		for record, err := range g.paginator.GetPrefix(ctx, "graph/edge/") {
 			if err != nil {
 				yield(Edge{}, err)
 				return
 			}
 
-			// Check context cancellation.
 			if err := ctx.Err(); err != nil {
 				yield(Edge{}, err)
 				return
@@ -282,7 +289,6 @@ func (g *Graph) All(ctx context.Context) iter.Seq2[Edge, error] {
 
 			var edge Edge
 			if err := json.Unmarshal(record.Value, &edge); err != nil {
-				// Skip malformed edges.
 				continue
 			}
 			if !yield(edge, nil) {
@@ -292,24 +298,19 @@ func (g *Graph) All(ctx context.Context) iter.Seq2[Edge, error] {
 	}
 }
 
-// Helper functions.
-
 // processBatchedEdges retrieves edges in batch and yields them.
 func (g *Graph) processBatchedEdges(ctx context.Context, edgeKeys []string, yield func(Edge, error) bool) bool {
 	if len(edgeKeys) == 0 {
 		return true
 	}
 
-	// Use GetBatch to retrieve all edges at once.
 	records, err := g.store.GetBatch(ctx, edgeKeys...)
 	if err != nil {
 		yield(Edge{}, err)
 		return false
 	}
 
-	// Process each retrieved edge.
 	for _, record := range records {
-		// Check context cancellation.
 		if err := ctx.Err(); err != nil {
 			yield(Edge{}, err)
 			return false
@@ -317,7 +318,6 @@ func (g *Graph) processBatchedEdges(ctx context.Context, edgeKeys []string, yiel
 
 		var edge Edge
 		if err := json.Unmarshal(record.Value, &edge); err != nil {
-			// Skip malformed edges.
 			continue
 		}
 
@@ -329,91 +329,64 @@ func (g *Graph) processBatchedEdges(ctx context.Context, edgeKeys []string, yiel
 	return true
 }
 
-func buildEdgeKey(from NodeRef, edgeType string, to NodeRef) string {
-	return fmt.Sprintf("graph/edge/%s/%s/%s/%s/%s",
-		url.PathEscape(from.Type),
-		url.PathEscape(from.ID),
+func buildEdgeKey(from, edgeType, to string) string {
+	return fmt.Sprintf("graph/edge/%s/%s/%s",
+		url.PathEscape(from),
 		url.PathEscape(edgeType),
-		url.PathEscape(to.Type),
-		url.PathEscape(to.ID))
+		url.PathEscape(to))
 }
 
-func buildNodeRefKey(nodeType, nodeID string) string {
-	return fmt.Sprintf("%s:%s", url.PathEscape(nodeType), url.PathEscape(nodeID))
-}
-
-func buildOutgoingEdgeRefKey(from NodeRef, edgeType string, to NodeRef) string {
-	return fmt.Sprintf("graph/node/%s/%s/outgoing/%s/%s/%s",
-		url.PathEscape(from.Type),
-		url.PathEscape(from.ID),
+func buildOutgoingEdgeRefKey(from, edgeType, to string) string {
+	return fmt.Sprintf("graph/node/%s/outgoing/%s/%s",
+		url.PathEscape(from),
 		url.PathEscape(edgeType),
-		url.PathEscape(to.Type),
-		url.PathEscape(to.ID))
+		url.PathEscape(to))
 }
 
-func buildIncomingEdgeRefKey(to NodeRef, edgeType string, from NodeRef) string {
-	return fmt.Sprintf("graph/node/%s/%s/incoming/%s/%s/%s",
-		url.PathEscape(to.Type),
-		url.PathEscape(to.ID),
+func buildIncomingEdgeRefKey(to, edgeType, from string) string {
+	return fmt.Sprintf("graph/node/%s/incoming/%s/%s",
+		url.PathEscape(to),
 		url.PathEscape(edgeType),
-		url.PathEscape(from.Type),
-		url.PathEscape(from.ID))
+		url.PathEscape(from))
 }
 
-func buildOutgoingEdgeRefPrefix(node NodeRef, edgeType string) string {
+func buildOutgoingEdgeRefPrefix(key, edgeType string) string {
 	if edgeType == "*" {
-		return fmt.Sprintf("graph/node/%s/%s/outgoing/",
-			url.PathEscape(node.Type),
-			url.PathEscape(node.ID))
+		return fmt.Sprintf("graph/node/%s/outgoing/",
+			url.PathEscape(key))
 	}
-	return fmt.Sprintf("graph/node/%s/%s/outgoing/%s/",
-		url.PathEscape(node.Type),
-		url.PathEscape(node.ID),
+	return fmt.Sprintf("graph/node/%s/outgoing/%s/",
+		url.PathEscape(key),
 		url.PathEscape(edgeType))
 }
 
-func buildIncomingEdgeRefPrefix(node NodeRef, edgeType string) string {
+func buildIncomingEdgeRefPrefix(key, edgeType string) string {
 	if edgeType == "*" {
-		return fmt.Sprintf("graph/node/%s/%s/incoming/",
-			url.PathEscape(node.Type),
-			url.PathEscape(node.ID))
+		return fmt.Sprintf("graph/node/%s/incoming/",
+			url.PathEscape(key))
 	}
-	return fmt.Sprintf("graph/node/%s/%s/incoming/%s/",
-		url.PathEscape(node.Type),
-		url.PathEscape(node.ID),
+	return fmt.Sprintf("graph/node/%s/incoming/%s/",
+		url.PathEscape(key),
 		url.PathEscape(edgeType))
 }
 
 func extractEdgeTypeFromKey(key string) string {
-	// Key structure: graph/node/{type}/{id}/outgoing/{edgeType}/{targetType}/{targetID}
-	// or: graph/node/{type}/{id}/incoming/{edgeType}/{sourceType}/{sourceID}
-	// All components are URL path escaped.
-
-	// Split the key into parts
+	// Key structure: graph/node/{encodedKey}/outgoing/{encodedEdgeType}/{encodedTo}
+	// or:            graph/node/{encodedKey}/incoming/{encodedEdgeType}/{encodedFrom}
 	parts := strings.Split(key, "/")
-
-	// We need at least: ["graph", "node", type, id, direction, edgeType, targetType, targetID]
-	if len(parts) < 8 {
+	if len(parts) < 6 {
 		return ""
 	}
-
-	// Check if this is a valid graph node key
 	if parts[0] != "graph" || parts[1] != "node" {
 		return ""
 	}
-
-	// Check direction and extract edge type
-	direction := parts[4]
+	direction := parts[3]
 	if direction != "outgoing" && direction != "incoming" {
 		return ""
 	}
-
-	// The edge type is at index 5, URL decode it
-	encodedEdgeType := parts[5]
-	edgeType, err := url.PathUnescape(encodedEdgeType)
+	edgeType, err := url.PathUnescape(parts[4])
 	if err != nil {
 		return ""
 	}
-
 	return edgeType
 }

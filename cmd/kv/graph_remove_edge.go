@@ -8,11 +8,9 @@ import (
 )
 
 type GraphRemoveEdgeCommand struct {
-	FromType string `arg:"" help:"Source entity type"`
-	FromID   string `arg:"" help:"Source entity ID"`
+	From     string `arg:"" help:"Source entity key"`
 	EdgeType string `arg:"" help:"Edge type"`
-	ToType   string `arg:"" help:"Target entity type"`
-	ToID     string `arg:"" help:"Target entity ID"`
+	To       string `arg:"" help:"Target entity key"`
 }
 
 func (c *GraphRemoveEdgeCommand) Run(ctx context.Context, g GlobalFlags) error {
@@ -23,13 +21,10 @@ func (c *GraphRemoveEdgeCommand) Run(ctx context.Context, g GlobalFlags) error {
 
 	gr := graph.New(store)
 
-	from := graph.NewNodeRef(c.FromID, c.FromType)
-	to := graph.NewNodeRef(c.ToID, c.ToType)
-
-	if err := gr.RemoveEdge(ctx, from, c.EdgeType, to); err != nil {
+	if err := gr.RemoveEdge(ctx, c.From, c.EdgeType, c.To); err != nil {
 		return fmt.Errorf("failed to remove edge: %w", err)
 	}
 
-	fmt.Printf("Removed edge: %s/%s -[%s]-> %s/%s\n", c.FromType, c.FromID, c.EdgeType, c.ToType, c.ToID)
+	fmt.Printf("Removed edge: %s -[%s]-> %s\n", c.From, c.EdgeType, c.To)
 	return nil
 }

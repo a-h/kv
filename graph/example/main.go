@@ -2,33 +2,19 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log"
 
-	"github.com/a-h/kv"
 	"github.com/a-h/kv/graph"
 	"github.com/a-h/kv/sqlitekv"
 	"zombiezen.com/go/sqlite/sqlitex"
 )
 
-// ECS components.
 type Position struct {
 	X int `json:"x"`
 	Y int `json:"y"`
 }
 
-type Health struct {
-	Current int `json:"current"`
-	Max     int `json:"max"`
-}
-
-type Weapon struct {
-	Name   string `json:"name"`
-	Damage int    `json:"damage"`
-}
-
-// Game entities.
 type Player struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -44,6 +30,14 @@ type Guild struct {
 	Name string `json:"name"`
 }
 
+type FriendData struct {
+	Since string `json:"since"`
+}
+
+type RivalData struct {
+	Intensity int `json:"intensity"`
+}
+
 func main() {
 	if err := run(); err != nil {
 		log.Fatal(err)
@@ -53,7 +47,6 @@ func main() {
 func run() error {
 	ctx := context.Background()
 
-	// Initialize store.
 	pool, err := sqlitex.NewPool("file:example.db?mode=rwc", sqlitex.PoolOptions{})
 	if err != nil {
 		return fmt.Errorf("failed to create pool: %w", err)
@@ -65,157 +58,110 @@ func run() error {
 		return fmt.Errorf("failed to init store: %w", err)
 	}
 
-	// Initialize graph.
 	g := graph.New(store)
+	graph.Register[Player](g, "player/")
+	graph.Register[Team](g, "team/")
+	graph.Register[Guild](g, "guild/")
 
-	// Create some players.
 	players := []Player{
 		{ID: "player1", Name: "Alice"},
 		{ID: "player2", Name: "Bob"},
 		{ID: "player3", Name: "Charlie"},
 	}
-
-	// Create teams and guilds.
 	team := Team{ID: "team1", Name: "Red Team"}
 	guild := Guild{ID: "guild1", Name: "Dragon Slayers"}
 
-	// Store entities.
 	for _, player := range players {
-		if err := store.Put(ctx, "player/"+player.ID, -1, player); err != nil {
+		if err := store.Put(ctx, g.Key[Player](player.ID), -1, player); err != nil {
 			return fmt.Errorf("failed to store player %s: %w", player.ID, err)
 		}
 	}
-	if err := store.Put(ctx, "team/"+team.ID, -1, team); err != nil {
-		return fmt.Errorf("failed to store team %s: %w", team.ID, err)
+	if err := store.Put(ctx, g.Key[Team](team.ID), -1, team); err != nil {
+		return fmt.Errorf("failed to store team: %w", err)
 	}
-	if err := store.Put(ctx, "guild/"+guild.ID, -1, guild); err != nil {
-		return fmt.Errorf("failed to store guild %s: %w", guild.ID, err)
-	}
-
-	// ECS: Add components to entities using "storeKey/component" pattern.
-	components := map[string]any{
-		"player/player1/position": Position{X: 10, Y: 20},
-		"player/player1/health":   Health{Current: 100, Max: 100},
-		"player/player1/weapon":   Weapon{Name: "Sword", Damage: 15},
-		"player/player2/position": Position{X: 15, Y: 25},
-		"player/player2/health":   Health{Current: 80, Max: 100},
-		"player/player2/weapon":   Weapon{Name: "Bow", Damage: 12},
-		"player/player3/position": Position{X: 5, Y: 30},
-		"player/player3/health":   Health{Current: 90, Max: 100},
+	if err := store.Put(ctx, g.Key[Guild](guild.ID), -1, guild); err != nil {
+		return fmt.Errorf("failed to store guild: %w", err)
 	}
 
-	for key, component := range components {
-		if err := store.Put(ctx, key, -1, component); err != nil {
-			return fmt.Errorf("failed to store component %s: %w", key, err)
+	positions := map[string]Position{
+		"player1": {X: 10, Y: 20},
+		"player2": {X: 15, Y: 25},
+		"player3": {X: 5, Y: 30},
+	}
+	for playerID, pos := range positions {
+		if err := store.Put(ctx, g.Key[Player](playerID)+"/position", -1, pos); err != nil {
+			return fmt.Errorf("failed to store position for %s: %w", playerID, err)
 		}
 	}
 
-	// Graph: Add relationships between entities.
-	// NodeRef IDs use the store key directly, so traversing the graph
-	// gives you keys you can use immediately with store.Get().
-	player1 := graph.NewNodeRef("player/"+players[0].ID, "Player")
-	player2 := graph.NewNodeRef("player/"+players[1].ID, "Player")
-	player3 := graph.NewNodeRef("player/"+players[2].ID, "Player")
-	team1 := graph.NewNodeRef("team/"+team.ID, "Team")
-	guild1 := graph.NewNodeRef("guild/"+guild.ID, "Guild")
-
-	relationships := []graph.Edge{
-		// Team memberships.
-		graph.NewEdge(player1, team1, "member_of", nil),
-		graph.NewEdge(player2, team1, "member_of", nil),
-		// Guild memberships.
-		graph.NewEdge(player1, guild1, "member_of", nil),
-		graph.NewEdge(player3, guild1, "member_of", nil),
-		// Friendships (bidirectional).
-		graph.NewEdge(player1, player2, "friends_with", json.RawMessage(`{"since": "2024-01-01"}`)),
-		graph.NewEdge(player2, player1, "friends_with", json.RawMessage(`{"since": "2024-01-01"}`)),
-		// Rivalries.
-		graph.NewEdge(player1, player3, "rival_of", json.RawMessage(`{"intensity": 7}`)),
+	edges := []graph.Edge{
+		graph.NewEdge(g.Key[Player]("player1"), "member_of", g.Key[Team]("team1")),
+		graph.NewEdge(g.Key[Player]("player2"), "member_of", g.Key[Team]("team1")),
+		graph.NewEdge(g.Key[Player]("player1"), "member_of", g.Key[Guild]("guild1")),
+		graph.NewEdge(g.Key[Player]("player3"), "member_of", g.Key[Guild]("guild1")),
+		graph.NewEdge(g.Key[Player]("player1"), "rival_of", g.Key[Player]("player3")),
 	}
 
-	for _, rel := range relationships {
-		if err := g.AddEdge(ctx, rel); err != nil {
+	friendEdge, err := graph.NewEdge(g.Key[Player]("player1"), "friends_with", g.Key[Player]("player2")).
+		WithData(FriendData{Since: "2024-01-01"})
+	if err != nil {
+		return fmt.Errorf("failed to build friend edge: %w", err)
+	}
+	edges = append(edges, friendEdge)
+
+	for _, edge := range edges {
+		if err := g.AddEdge(ctx, edge); err != nil {
 			return fmt.Errorf("failed to add edge: %w", err)
 		}
 	}
 
-	// Now demonstrate combined ECS + Graph queries.
-	fmt.Println("=== ECS + Graph Example ===")
+	fmt.Println("=== Graph Example ===")
 
-	// 1. Get all team members and their components.
-	fmt.Println("\n1. Team Red Team members and their stats:")
-	var teamMembers []graph.Edge
-	for edge, err := range g.GetIncoming(ctx, team1, "member_of") {
+	fmt.Println("\n1. Red Team members:")
+	for edge, err := range g.GetIncoming(ctx, g.Key[Team]("team1"), "member_of") {
 		if err != nil {
 			return fmt.Errorf("failed to get team members: %w", err)
 		}
-		teamMembers = append(teamMembers, edge)
-	}
-
-	for _, member := range teamMembers {
-		// member.From.ID is the store key (e.g., "player/player1").
-		playerKey := member.From.ID
-		fmt.Printf("  Player: %s\n", playerKey)
-
-		// Get player's components using the store key as prefix.
-		playerComponents, err := store.GetPrefix(ctx, playerKey+"/", 0, -1)
+		player, ok, err := g.Get[Player](ctx, edge.From)
 		if err != nil {
-			return fmt.Errorf("failed to get player components for %s: %w", playerKey, err)
+			return fmt.Errorf("failed to get player: %w", err)
 		}
-
-		for _, component := range playerComponents {
-			switch component.Type {
-			case "Position":
-				var pos Position
-				if pos, err = kv.ValueOf[Position](component); err == nil {
-					fmt.Printf("    Position: (%d, %d)\n", pos.X, pos.Y)
-				}
-			case "Health":
-				var health Health
-				if health, err = kv.ValueOf[Health](component); err == nil {
-					fmt.Printf("    Health: %d/%d\n", health.Current, health.Max)
-				}
-			case "Weapon":
-				var weapon Weapon
-				if weapon, err = kv.ValueOf[Weapon](component); err == nil {
-					fmt.Printf("    Weapon: %s (Damage: %d)\n", weapon.Name, weapon.Damage)
-				}
-			}
+		if !ok {
+			continue
 		}
-	}
-
-	// 2. Find players who are friends and check if they're close in position.
-	fmt.Println("\n2. Friend proximity analysis:")
-	var friendships []graph.Edge
-	for edge, err := range g.GetOutgoing(ctx, player1, "friends_with") {
+		pos, posOK, err := g.Get[Position](ctx, edge.From+"/position")
 		if err != nil {
-			return fmt.Errorf("failed to get friendships: %w", err)
+			return fmt.Errorf("failed to get position: %w", err)
 		}
-		friendships = append(friendships, edge)
-	}
-
-	for _, friendship := range friendships {
-		friendKey := friendship.To.ID
-		fmt.Printf("  %s is friends with %s\n", player1.ID, friendKey)
-
-		// Get both players' positions using their store keys.
-		var pos1, pos2 Position
-		_, ok1, err1 := store.Get(ctx, player1.ID+"/position", &pos1)
-		_, ok2, err2 := store.Get(ctx, friendKey+"/position", &pos2)
-
-		if err1 == nil && err2 == nil && ok1 && ok2 {
-			distance := abs(pos1.X-pos2.X) + abs(pos1.Y-pos2.Y) // Manhattan distance
-			fmt.Printf("    Distance: %d units\n", distance)
-			if distance < 10 {
-				fmt.Printf("    They are close enough to help each other!\n")
-			}
+		if posOK {
+			fmt.Printf("  %s at (%d, %d)\n", player.Name, pos.X, pos.Y)
+		} else {
+			fmt.Printf("  %s\n", player.Name)
 		}
 	}
 
-	// 3. Find guild members who might form alliances (not rivals).
-	fmt.Println("\n3. Potential guild alliances:")
+	fmt.Println("\n2. Player1's friends and when they met:")
+	for edge, err := range g.GetOutgoing(ctx, g.Key[Player]("player1"), "friends_with") {
+		if err != nil {
+			return fmt.Errorf("failed to get friends: %w", err)
+		}
+		friend, ok, err := g.Get[Player](ctx, edge.To)
+		if err != nil {
+			return fmt.Errorf("failed to get friend: %w", err)
+		}
+		if !ok {
+			continue
+		}
+		data, err := edge.DataAs[FriendData]()
+		if err != nil {
+			return fmt.Errorf("failed to get friend data: %w", err)
+		}
+		fmt.Printf("  Friends with %s since %s\n", friend.Name, data.Since)
+	}
+
+	fmt.Println("\n3. Guild alliances:")
 	var guildMembers []graph.Edge
-	for edge, err := range g.GetIncoming(ctx, guild1, "member_of") {
+	for edge, err := range g.GetIncoming(ctx, g.Key[Guild]("guild1"), "member_of") {
 		if err != nil {
 			return fmt.Errorf("failed to get guild members: %w", err)
 		}
@@ -225,92 +171,20 @@ func run() error {
 	for i, member1 := range guildMembers {
 		for j, member2 := range guildMembers {
 			if i >= j {
-				continue // Avoid duplicates and self-comparison
+				continue
 			}
-
-			// From.ID is the store key, From is the full NodeRef.
-			p1 := member1.From
-			p2 := member2.From
-
-			fmt.Printf("  Checking %s and %s...\n", p1.ID, p2.ID)
-
-			// Check if they're rivals.
-			_, isRival, err := g.GetEdge(ctx, p1, "rival_of", p2)
+			_, isRival, err := g.GetEdge(ctx, member1.From, "rival_of", member2.From)
 			if err != nil {
 				continue
 			}
-
 			if isRival {
-				fmt.Printf("    Cannot form alliance - rivalry exists\n")
+				fmt.Printf("  %s and %s: rivalry exists\n", member1.From, member2.From)
 				continue
 			}
-
-			// Check reverse direction too.
-			_, isRivalReverse, err := g.GetEdge(ctx, p2, "rival_of", p1)
-			if err != nil {
-				continue
-			}
-
-			if isRivalReverse {
-				fmt.Printf("    Cannot form alliance - rivalry exists\n")
-				continue
-			}
-
-			fmt.Printf("    Alliance possible!\n")
+			fmt.Printf("  %s and %s: alliance possible\n", member1.From, member2.From)
 		}
-	}
-
-	// 4. Combat effectiveness calculation using both ECS and relationships.
-	fmt.Println("\n4. Combat effectiveness (Health + Weapon + Team bonus):")
-	for _, player := range players {
-		playerKey := "player/" + player.ID
-
-		var health Health
-		var weapon Weapon
-		var effectiveness int
-
-		// Get health component.
-		if _, ok, err := store.Get(ctx, playerKey+"/health", &health); err == nil && ok {
-			effectiveness += health.Current
-		}
-
-		// Get weapon component.
-		if _, ok, err := store.Get(ctx, playerKey+"/weapon", &weapon); err == nil && ok {
-			effectiveness += weapon.Damage * 2 // Weapon damage counts double
-		}
-
-		// Team bonus - get team members and add team size bonus.
-		var teamBonus int
-		for edge, err := range g.GetOutgoing(ctx, graph.NewNodeRef(playerKey, "Player"), "member_of") {
-			if err != nil || edge.To.Type != "Team" {
-				continue
-			}
-			// Count team members.
-			var memberCount int
-			for _, err := range g.GetIncoming(ctx, edge.To, "member_of") {
-				if err == nil {
-					memberCount++
-				}
-			}
-			teamBonus = memberCount * 5 // 5 points per team member
-			break
-		}
-		effectiveness += teamBonus
-		fmt.Printf("  %s: Base: %d, Team bonus: %d, Total: %d\n",
-			player.Name, effectiveness-teamBonus, teamBonus, effectiveness)
 	}
 
 	fmt.Println("\n=== Example Complete ===")
-
-	// Note: The range-over patterns used throughout this example (e.g., g.GetIncoming, g.GetOutgoing)
-	// demonstrate the streaming graph APIs that provide real-time iteration over graph data.
-
 	return nil
-}
-
-func abs(x int) int {
-	if x < 0 {
-		return -x
-	}
-	return x
 }

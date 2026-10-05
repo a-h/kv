@@ -9,9 +9,8 @@ import (
 )
 
 type GraphGetIncomingCommand struct {
-	EntityType string `arg:"" help:"Entity type"`
-	EntityID   string `arg:"" help:"Entity ID"`
-	EdgeType   string `arg:"" help:"Edge type" default:"*"`
+	Key      string `arg:"" help:"Entity key"`
+	EdgeType string `arg:"" help:"Edge type" default:"*"`
 }
 
 func (c *GraphGetIncomingCommand) Run(ctx context.Context, g GlobalFlags) error {
@@ -22,12 +21,9 @@ func (c *GraphGetIncomingCommand) Run(ctx context.Context, g GlobalFlags) error 
 
 	gr := graph.New(store)
 
-	node := graph.NewNodeRef(c.EntityID, c.EntityType)
-
-	// Get the appropriate edge iterator based on edge type.
-	edgeIterator := gr.GetAllIncoming(ctx, node)
+	edgeIterator := gr.GetAllIncoming(ctx, c.Key)
 	if c.EdgeType != "*" {
-		edgeIterator = gr.GetIncoming(ctx, node, c.EdgeType)
+		edgeIterator = gr.GetIncoming(ctx, c.Key, c.EdgeType)
 	}
 
 	var edgeCount int
@@ -35,7 +31,6 @@ func (c *GraphGetIncomingCommand) Run(ctx context.Context, g GlobalFlags) error 
 		if err != nil {
 			return fmt.Errorf("failed to get incoming edges: %w", err)
 		}
-
 		output, err := json.MarshalIndent(edge, "", "  ")
 		if err != nil {
 			return fmt.Errorf("failed to marshal edge: %w", err)

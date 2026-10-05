@@ -92,13 +92,13 @@ kv task cancel <task-id>
 kv task run [--runner-id=<id>] [--poll-interval=10s] [--lock-duration=5m]
 
 # Graph operations:
-kv graph add-edge <from-type> <from-id> <to-type> <to-id> <edge-type> [<properties>]
-kv graph get-edge <from-type> <from-id> <to-type> <to-id> <edge-type>
-kv graph get-outgoing <entity-type> <entity-id> [<edge-type>]
-kv graph get-incoming <entity-type> <entity-id> [<edge-type>]
-kv graph remove-edge <from-type> <from-id> <to-type> <to-id> <edge-type>
-kv graph find-path <from-type> <from-id> <to-type> <to-id> [<edge-type>]
-kv graph view
+kv graph add-edge <from-key> <edge-type> <to-key> [<properties>]
+kv graph get-edge <from-key> <edge-type> <to-key>
+kv graph get-outgoing <key> [<edge-type>]
+kv graph get-incoming <key> [<edge-type>]
+kv graph remove-edge <from-key> <edge-type> <to-key>
+kv graph find-path <from-key> <to-key> [<edge-type>]
+kv graph view <key>
 
 # Patch a key:
 echo '{"field": "value"}' | kv patch <key>
@@ -118,22 +118,22 @@ echo '{"name": "Bob", "age": 25}' | kv put user/bob
 echo '{"title": "Hello World", "author": "alice"}' | kv put post/1
 
 # Create relationships between entities.
-echo '{"since": "2024-01-01"}' | kv graph add-edge User alice User bob follows
-echo '{"timestamp": "2024-01-01T10:00:00Z"}' | kv graph add-edge User alice Post 1 authored
+echo '{"since": "2024-01-01"}' | kv graph add-edge user/alice follows user/bob
+echo '{"timestamp": "2024-01-01T10:00:00Z"}' | kv graph add-edge user/alice authored post/1
 
 # Query relationships.
-kv graph get-edge User alice User bob follows
-kv graph get-outgoing User alice follows
-kv graph get-incoming User bob follows
+kv graph get-edge user/alice follows user/bob
+kv graph get-outgoing user/alice follows
+kv graph get-incoming user/bob follows
 
 # Find paths between entities.
-kv graph find-path User alice Post 1 authored
+kv graph find-path user/alice post/1
 
 # Remove relationships.
-kv graph remove-edge User alice User bob follows
+kv graph remove-edge user/alice follows user/bob
 
 # Visualize the graph.
-kv graph view
+kv graph view '*'
 ```
 
 ### Complete Graph Example with Visualization
@@ -156,36 +156,36 @@ echo '{"title": "Graph Databases", "content": "Exploring relationships"}' | kv p
 echo '{"title": "Design Principles", "content": "UX best practices"}' | kv put post/3
 
 # Create social relationships.
-echo '{"since": "2024-01-15", "status": "active"}' | kv graph add-edge User alice User bob follows
-echo '{"since": "2024-02-01", "status": "active"}' | kv graph add-edge User alice User charlie follows
-echo '{"since": "2024-01-20", "status": "active"}' | kv graph add-edge User bob User diana follows
-echo '{"since": "2024-02-10", "status": "active"}' | kv graph add-edge User charlie User alice follows
+echo '{"since": "2024-01-15", "status": "active"}' | kv graph add-edge user/alice follows user/bob
+echo '{"since": "2024-02-01", "status": "active"}' | kv graph add-edge user/alice follows user/charlie
+echo '{"since": "2024-01-20", "status": "active"}' | kv graph add-edge user/bob follows user/diana
+echo '{"since": "2024-02-10", "status": "active"}' | kv graph add-edge user/charlie follows user/alice
 
 # Create authorship relationships.
-echo '{"timestamp": "2024-01-01T10:00:00Z", "draft_count": 3}' | kv graph add-edge User alice Post 1 authored
-echo '{"timestamp": "2024-01-15T14:30:00Z", "draft_count": 5}' | kv graph add-edge User bob Post 2 authored
-echo '{"timestamp": "2024-02-01T09:15:00Z", "draft_count": 2}' | kv graph add-edge User diana Post 3 authored
+echo '{"timestamp": "2024-01-01T10:00:00Z", "draft_count": 3}' | kv graph add-edge user/alice authored post/1
+echo '{"timestamp": "2024-01-15T14:30:00Z", "draft_count": 5}' | kv graph add-edge user/bob authored post/2
+echo '{"timestamp": "2024-02-01T09:15:00Z", "draft_count": 2}' | kv graph add-edge user/diana authored post/3
 
 # Create engagement relationships.
-echo '{"timestamp": "2024-01-02T11:00:00Z", "reaction": "love"}' | kv graph add-edge User bob Post 1 liked
-echo '{"timestamp": "2024-01-16T15:00:00Z", "reaction": "thumbs_up"}' | kv graph add-edge User alice Post 2 liked
-echo '{"timestamp": "2024-02-02T10:30:00Z", "reaction": "love"}' | kv graph add-edge User charlie Post 3 liked
+echo '{"timestamp": "2024-01-02T11:00:00Z", "reaction": "love"}' | kv graph add-edge user/bob liked post/1
+echo '{"timestamp": "2024-01-16T15:00:00Z", "reaction": "thumbs_up"}' | kv graph add-edge user/alice liked post/2
+echo '{"timestamp": "2024-02-02T10:30:00Z", "reaction": "love"}' | kv graph add-edge user/charlie liked post/3
 
 # Generate DOT visualization and convert to PNG.
-kv graph view "*" "*" > social_network.dot
+kv graph view '*' > social_network.dot
 dot -Tpng social_network.dot -o social_network.png
 
 # View specific subgraphs.
 # All relationships from Alice:
-kv graph view User alice > alice_network.dot
+kv graph view user/alice > alice_network.dot
 dot -Tpng alice_network.dot -o alice_network.png
 
 # Only "follows" relationships:
-kv graph view "*" "*" --edge-type=follows > follows_only.dot  
+kv graph view '*' --edge-type=follows > follows_only.dot
 dot -Tpng follows_only.dot -o follows_only.png
 
 # Generate Mermaid format (for web/markdown):
-kv graph view "*" "*" --format=mermaid > social_network.mmd
+kv graph view '*' --format=mermaid > social_network.mmd
 ```
 
 The generated DOT file will look like this:
@@ -195,20 +195,20 @@ digraph G {
   rankdir=LR;
   node [shape=box, style=rounded];
 
-  "Post:1";
-  "Post:2"; 
-  "Post:3";
-  "User:alice";
-  "User:bob";
-  "User:charlie";
-  "User:diana";
+  "post/1";
+  "post/2";
+  "post/3";
+  "user/alice";
+  "user/bob";
+  "user/charlie";
+  "user/diana";
 
-  "User:alice" -> "Post:1" [label="authored\n{\"timestamp\": \"2024-01-01T10:00:00Z\", \"draft_count\": 3}"];
-  "User:alice" -> "User:bob" [label="follows\n{\"since\": \"2024-01-15\", \"status\": \"active\"}"];
-  "User:alice" -> "User:charlie" [label="follows\n{\"since\": \"2024-02-01\", \"status\": \"active\"}"];
-  "User:bob" -> "Post:2" [label="authored\n{\"timestamp\": \"2024-01-15T14:30:00Z\", \"draft_count\": 5}"];
-  "User:bob" -> "User:diana" [label="follows\n{\"since\": \"2024-01-20\", \"status\": \"active\"}"];
-  "User:charlie" -> "User:alice" [label="follows\n{\"since\": \"2024-02-10\", \"status\": \"active\"}"];
+  "user/alice" -> "post/1" [label="authored\n{\"timestamp\": \"2024-01-01T10:00:00Z\", \"draft_count\": 3}"];
+  "user/alice" -> "user/bob" [label="follows\n{\"since\": \"2024-01-15\", \"status\": \"active\"}"];
+  "user/alice" -> "user/charlie" [label="follows\n{\"since\": \"2024-02-01\", \"status\": \"active\"}"];
+  "user/bob" -> "post/2" [label="authored\n{\"timestamp\": \"2024-01-15T14:30:00Z\", \"draft_count\": 5}"];
+  "user/bob" -> "user/diana" [label="follows\n{\"since\": \"2024-01-20\", \"status\": \"active\"}"];
+  "user/charlie" -> "user/alice" [label="follows\n{\"since\": \"2024-02-10\", \"status\": \"active\"}"];
 }
 ```
 
@@ -260,13 +260,13 @@ Commands:
   task get <id>                            Get a task by ID.
   task cancel <id>                         Cancel a task by ID.
   task run                                 Run task runner to process scheduled tasks.
-  graph add-edge <from-type> <from-id> <to-type> <to-id> <edge-type> Add an edge between two entities.
-  graph get-edge <from-type> <from-id> <to-type> <to-id> <edge-type> Get a specific edge.
-  graph get-outgoing <entity-type> <entity-id> [<edge-type>] Get outgoing edges from an entity.
-  graph get-incoming <entity-type> <entity-id> [<edge-type>] Get incoming edges to an entity.
-  graph remove-edge <from-type> <from-id> <to-type> <to-id> <edge-type> Remove an edge.
-  graph find-path <from-type> <from-id> <to-type> <to-id> [<edge-type>] Find shortest path.
-  graph view                               Generate graph visualization output.
+  graph add-edge <from-key> <edge-type> <to-key>   Add an edge between two entities.
+  graph get-edge <from-key> <edge-type> <to-key>   Get a specific edge.
+  graph get-outgoing <key> [<edge-type>]            Get outgoing edges from an entity.
+  graph get-incoming <key> [<edge-type>]            Get incoming edges to an entity.
+  graph remove-edge <from-key> <edge-type> <to-key> Remove an edge.
+  graph find-path <from-key> <to-key> [<edge-type>] Find shortest path.
+  graph view <key>                                  Generate graph visualization output.
   benchmark get [<x> [<n> [<w>]]]          Benchmark getting records.
   benchmark put [<n> [<w>]]                Benchmark putting records.
   benchmark patch [<n> [<w>]]              Benchmark patching records.

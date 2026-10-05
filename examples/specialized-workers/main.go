@@ -87,7 +87,7 @@ func createExampleTasks(ctx context.Context, scheduler kv.Scheduler) {
 }
 
 func startGPUWorkerPool(ctx context.Context, scheduler kv.Scheduler) {
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		go func(workerID int) {
 			runnerID := fmt.Sprintf("gpu-worker-%d", workerID)
 			runner := kv.NewTaskRunner(scheduler, runnerID)
@@ -126,7 +126,7 @@ func startGPUWorkerPool(ctx context.Context, scheduler kv.Scheduler) {
 }
 
 func startCPUWorkerPool(ctx context.Context, scheduler kv.Scheduler) {
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		go func(workerID int) {
 			runnerID := fmt.Sprintf("cpu-worker-%d", workerID)
 			runner := kv.NewTaskRunner(scheduler, runnerID)
@@ -165,7 +165,7 @@ func startCPUWorkerPool(ctx context.Context, scheduler kv.Scheduler) {
 }
 
 func startGeneralWorkerPool(ctx context.Context, scheduler kv.Scheduler) {
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		go func(workerID int) {
 			runnerID := fmt.Sprintf("general-worker-%d", workerID)
 			runner := kv.NewTaskRunner(scheduler, runnerID)

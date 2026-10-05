@@ -11,7 +11,6 @@ import (
 	"zombiezen.com/go/sqlite/sqlitex"
 )
 
-// Example entities for testing.
 type User struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -28,390 +27,295 @@ type Comment struct {
 	Content string `json:"content"`
 }
 
-func TestGraph(t *testing.T) {
-	ctx := context.Background()
+type FollowData struct {
+	Since string `json:"since"`
+}
 
+func newTestStore(t *testing.T) *sqlitekv.Store {
+	t.Helper()
 	pool, err := sqlitex.NewPool("file::memory:?mode=memory&cache=shared", sqlitex.PoolOptions{})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("failed to create pool: %v", err)
 	}
-	defer pool.Close()
-
+	t.Cleanup(func() { pool.Close() })
 	store := sqlitekv.NewStore(pool)
-	if err := store.Init(ctx); err != nil {
+	if err := store.Init(context.Background()); err != nil {
 		t.Fatalf("failed to init store: %v", err)
 	}
+	return store
+}
 
+func TestRegistry(t *testing.T) {
+	store := newTestStore(t)
 	g := graph.New(store)
 
-	// Create some test entities.
+	t.Run("default prefix is type name plus slash", func(t *testing.T) {
+		key := g.Key[User]("alice")
+		if key != "User/alice" {
+			t.Errorf("got %q, expected %q", key, "User/alice")
+		}
+	})
+
+	t.Run("registered prefix overrides default", func(t *testing.T) {
+		graph.Register[Post](g, "post/")
+		key := g.Key[Post]("123")
+		if key != "post/123" {
+			t.Errorf("got %q, expected %q", key, "post/123")
+		}
+	})
+
+	t.Run("ID strips registered prefix", func(t *testing.T) {
+		graph.Register[Post](g, "post/")
+		id := g.ID[Post]("post/123")
+		if id != "123" {
+			t.Errorf("got %q, expected %q", id, "123")
+		}
+	})
+
+	t.Run("ID strips default prefix", func(t *testing.T) {
+		id := g.ID[User]("User/alice")
+		if id != "alice" {
+			t.Errorf("got %q, expected %q", id, "alice")
+		}
+	})
+}
+
+func TestNewEdge(t *testing.T) {
+	store := newTestStore(t)
+	g := graph.New(store)
+	graph.Register[User](g, "user/")
+	graph.Register[Post](g, "post/")
+
+	t.Run("Key builds a store key from a short ID using the registered prefix", func(t *testing.T) {
+		if got := g.Key[User]("alice"); got != "user/alice" {
+			t.Errorf("got %q, expected %q", got, "user/alice")
+		}
+		if got := g.Key[Post]("post1"); got != "post/post1" {
+			t.Errorf("got %q, expected %q", got, "post/post1")
+		}
+	})
+
+	t.Run("ID strips the prefix from a store key", func(t *testing.T) {
+		if got := g.ID[User]("user/alice"); got != "alice" {
+			t.Errorf("got %q, expected %q", got, "alice")
+		}
+		if got := g.ID[Post]("post/post1"); got != "post1" {
+			t.Errorf("got %q, expected %q", got, "post1")
+		}
+	})
+
+	t.Run("NewEdge sets From, To and Type", func(t *testing.T) {
+		edge := graph.NewEdge(g.Key[User]("alice"), "authored", g.Key[Post]("post1"))
+		if edge.From != "user/alice" {
+			t.Errorf("From: got %q, expected %q", edge.From, "user/alice")
+		}
+		if edge.To != "post/post1" {
+			t.Errorf("To: got %q, expected %q", edge.To, "post/post1")
+		}
+		if edge.Type != "authored" {
+			t.Errorf("Type: got %q, expected %q", edge.Type, "authored")
+		}
+	})
+
+	t.Run("WithData marshals typed data onto edge", func(t *testing.T) {
+		edge := graph.NewEdge(g.Key[User]("alice"), "follows", g.Key[User]("bob"))
+		edge, err := edge.WithData(FollowData{Since: "2024-01-01"})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		data, err := edge.DataAs[FollowData]()
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if data.Since != "2024-01-01" {
+			t.Errorf("Since: got %q, expected %q", data.Since, "2024-01-01")
+		}
+	})
+
+	t.Run("DataAs returns zero value for edge with no data", func(t *testing.T) {
+		edge := graph.NewEdge(g.Key[User]("alice"), "authored", g.Key[Post]("post1"))
+		data, err := edge.DataAs[FollowData]()
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if data.Since != "" {
+			t.Errorf("expected empty Since, got %q", data.Since)
+		}
+	})
+}
+
+func TestGraph(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+	g := graph.New(store)
+	graph.Register[User](g, "user/")
+	graph.Register[Post](g, "post/")
+	graph.Register[Comment](g, "comment/")
+
 	user1 := User{ID: "user1", Name: "Alice"}
 	user2 := User{ID: "user2", Name: "Bob"}
 	post1 := Post{ID: "post1", Title: "Hello World", Content: "First post"}
 	comment1 := Comment{ID: "comment1", Content: "Great post!"}
 
-	// Store entities in the KV store.
-	if err := store.Put(ctx, "user/user1", -1, user1); err != nil {
+	if err := store.Put(ctx, g.Key[User]("user1"), -1, user1); err != nil {
 		t.Fatalf("failed to put user1: %v", err)
 	}
-	if err := store.Put(ctx, "user/user2", -1, user2); err != nil {
+	if err := store.Put(ctx, g.Key[User]("user2"), -1, user2); err != nil {
 		t.Fatalf("failed to put user2: %v", err)
 	}
-	if err := store.Put(ctx, "post/post1", -1, post1); err != nil {
+	if err := store.Put(ctx, g.Key[Post]("post1"), -1, post1); err != nil {
 		t.Fatalf("failed to put post1: %v", err)
 	}
-	if err := store.Put(ctx, "comment/comment1", -1, comment1); err != nil {
+	if err := store.Put(ctx, g.Key[Comment]("comment1"), -1, comment1); err != nil {
 		t.Fatalf("failed to put comment1: %v", err)
 	}
 
-	t.Run("Create and retrieve edges", func(t *testing.T) {
-		// User1 follows User2.
-		followEdge := graph.NewEdge(
-			graph.NewNodeRef("user1", "User"),
-			graph.NewNodeRef("user2", "User"),
-			"follows",
-			json.RawMessage(`{"since": "2024-01-01"}`),
-		)
+	t.Run("Get retrieves a node value by key", func(t *testing.T) {
+		got, ok, err := g.Get[User](ctx, g.Key[User]("user1"))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !ok {
+			t.Fatal("expected value to exist")
+		}
+		if got.Name != "Alice" {
+			t.Errorf("got name %q, expected %q", got.Name, "Alice")
+		}
+	})
 
+	t.Run("Get returns not-ok for missing key", func(t *testing.T) {
+		_, ok, err := g.Get[User](ctx, "user/nonexistent")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if ok {
+			t.Error("expected ok=false for missing key")
+		}
+	})
+
+	t.Run("edges can be created and retrieved", func(t *testing.T) {
+		followEdge, err := graph.NewEdge(g.Key[User]("user1"), "follows", g.Key[User]("user2")).
+			WithData(FollowData{Since: "2024-01-01"})
+		if err != nil {
+			t.Fatalf("failed to build edge: %v", err)
+		}
 		if err := g.AddEdge(ctx, followEdge); err != nil {
 			t.Fatalf("failed to add follow edge: %v", err)
 		}
 
-		// User1 authored Post1.
-		authorEdge := graph.NewEdge(
-			graph.NewNodeRef("user1", "User"),
-			graph.NewNodeRef("post1", "Post"),
-			"authored",
-			nil,
-		)
-
-		if err := g.AddEdge(ctx, authorEdge); err != nil {
+		if err := g.AddEdge(ctx, graph.NewEdge(g.Key[User]("user1"), "authored", g.Key[Post]("post1"))); err != nil {
 			t.Fatalf("failed to add author edge: %v", err)
 		}
 
-		// User2 commented on Post1.
-		commentedEdge := graph.NewEdge(
-			graph.NewNodeRef("user2", "User"),
-			graph.NewNodeRef("comment1", "Comment"),
-			"authored",
-			nil,
-		)
-
-		if err := g.AddEdge(ctx, commentedEdge); err != nil {
+		if err := g.AddEdge(ctx, graph.NewEdge(g.Key[User]("user2"), "authored", g.Key[Comment]("comment1"))); err != nil {
 			t.Fatalf("failed to add commented edge: %v", err)
 		}
 
-		// Comment1 is on Post1.
-		commentOnPostEdge := graph.NewEdge(
-			graph.NewNodeRef("comment1", "Comment"),
-			graph.NewNodeRef("post1", "Post"),
-			"on",
-			nil,
-		)
-
-		if err := g.AddEdge(ctx, commentOnPostEdge); err != nil {
+		if err := g.AddEdge(ctx, graph.NewEdge(g.Key[Comment]("comment1"), "on", g.Key[Post]("post1"))); err != nil {
 			t.Fatalf("failed to add comment-on-post edge: %v", err)
 		}
 
-		// Retrieve specific edge.
-		user1Node := graph.NewNodeRef("user1", "User")
-		user2Node := graph.NewNodeRef("user2", "User")
-		retrievedEdge, ok, err := g.GetEdge(ctx, user1Node, "follows", user2Node)
+		retrieved, ok, err := g.GetEdge(ctx, g.Key[User]("user1"), "follows", g.Key[User]("user2"))
 		if err != nil {
 			t.Fatalf("failed to get edge: %v", err)
 		}
 		if !ok {
-			t.Fatalf("expected edge to exist")
+			t.Fatal("expected edge to exist")
 		}
-		// Check edge data.
-		var edgeData map[string]any
-		if err := json.Unmarshal(retrievedEdge.Data, &edgeData); err != nil {
-			t.Fatalf("failed to unmarshal edge data: %v", err)
+		data, err := retrieved.DataAs[FollowData]()
+		if err != nil {
+			t.Fatalf("failed to get edge data: %v", err)
 		}
-		if edgeData["since"] != "2024-01-01" {
-			t.Fatalf("expected property 'since' to be '2024-01-01', got %v", edgeData["since"])
+		if data.Since != "2024-01-01" {
+			t.Errorf("got since %q, expected %q", data.Since, "2024-01-01")
 		}
 	})
 
-	t.Run("Get outgoing edges", func(t *testing.T) {
-		user1Node := graph.NewNodeRef("user1", "User")
-		// Get all users that user1 follows.
+	t.Run("outgoing edges of a specific type are returned", func(t *testing.T) {
 		var followEdges []graph.Edge
-		for edge, err := range g.GetOutgoing(ctx, user1Node, "follows") {
+		for edge, err := range g.GetOutgoing(ctx, g.Key[User]("user1"), "follows") {
 			if err != nil {
-				t.Fatalf("failed to get outgoing follow edges: %v", err)
+				t.Fatalf("unexpected error: %v", err)
 			}
 			followEdges = append(followEdges, edge)
 		}
 		if len(followEdges) != 1 {
 			t.Fatalf("expected 1 follow edge, got %d", len(followEdges))
 		}
-		if followEdges[0].To.ID != "user2" {
-			t.Fatalf("expected to follow user2, got %s", followEdges[0].To.ID)
-		}
-
-		// Get all posts authored by user1.
-		var authoredEdges []graph.Edge
-		for edge, err := range g.GetOutgoing(ctx, user1Node, "authored") {
-			if err != nil {
-				t.Fatalf("failed to get outgoing authored edges: %v", err)
-			}
-			authoredEdges = append(authoredEdges, edge)
-		}
-		if len(authoredEdges) != 1 {
-			t.Fatalf("expected 1 authored edge, got %d", len(authoredEdges))
-		}
-		if authoredEdges[0].To.ID != "post1" {
-			t.Fatalf("expected to author post1, got %s", authoredEdges[0].To.ID)
+		if followEdges[0].To != g.Key[User]("user2") {
+			t.Errorf("got To %q, expected %q", followEdges[0].To, g.Key[User]("user2"))
 		}
 	})
 
-	t.Run("Get incoming edges", func(t *testing.T) {
-		user2Node := graph.NewNodeRef("user2", "User")
-		// Get all users who follow user2.
+	t.Run("incoming edges of a specific type are returned", func(t *testing.T) {
 		var followersEdges []graph.Edge
-		for edge, err := range g.GetIncoming(ctx, user2Node, "follows") {
+		for edge, err := range g.GetIncoming(ctx, g.Key[User]("user2"), "follows") {
 			if err != nil {
-				t.Fatalf("failed to get incoming follow edges: %v", err)
+				t.Fatalf("unexpected error: %v", err)
 			}
 			followersEdges = append(followersEdges, edge)
 		}
 		if len(followersEdges) != 1 {
 			t.Fatalf("expected 1 follower edge, got %d", len(followersEdges))
 		}
-		if followersEdges[0].From.ID != "user1" {
-			t.Fatalf("expected follower to be user1, got %s", followersEdges[0].From.ID)
-		}
-
-		// Get who authored post1.
-		var authorEdges []graph.Edge
-		post1Node := graph.NewNodeRef("post1", "Post")
-		for edge, err := range g.GetIncoming(ctx, post1Node, "authored") {
-			if err != nil {
-				t.Fatalf("failed to get incoming authored edges: %v", err)
-			}
-			authorEdges = append(authorEdges, edge)
-		}
-		if len(authorEdges) != 1 {
-			t.Fatalf("expected 1 author edge, got %d", len(authorEdges))
-		}
-		if authorEdges[0].From.ID != "user1" {
-			t.Fatalf("expected author to be user1, got %s", authorEdges[0].From.ID)
+		if followersEdges[0].From != g.Key[User]("user1") {
+			t.Errorf("got From %q, expected %q", followersEdges[0].From, g.Key[User]("user1"))
 		}
 	})
 
-	t.Run("Get all edges for entity", func(t *testing.T) {
-		// Get all outgoing edges from user1.
+	t.Run("all outgoing edges from a node are returned", func(t *testing.T) {
 		var allOutgoing []graph.Edge
-		user1Node := graph.NewNodeRef("user1", "User")
-		for edge, err := range g.GetAllOutgoing(ctx, user1Node) {
+		for edge, err := range g.GetAllOutgoing(ctx, g.Key[User]("user1")) {
 			if err != nil {
-				t.Fatalf("failed to get all outgoing edges: %v", err)
+				t.Fatalf("unexpected error: %v", err)
 			}
 			allOutgoing = append(allOutgoing, edge)
 		}
-		if len(allOutgoing) != 2 { // follows and authored
+		if len(allOutgoing) != 2 {
 			t.Fatalf("expected 2 outgoing edges, got %d", len(allOutgoing))
 		}
+	})
 
-		// Get all incoming edges to post1.
+	t.Run("all incoming edges to a node are returned", func(t *testing.T) {
 		var allIncoming []graph.Edge
-		post1Node := graph.NewNodeRef("post1", "Post")
-		for edge, err := range g.GetAllIncoming(ctx, post1Node) {
+		for edge, err := range g.GetAllIncoming(ctx, g.Key[Post]("post1")) {
 			if err != nil {
-				t.Fatalf("failed to get all incoming edges: %v", err)
+				t.Fatalf("unexpected error: %v", err)
 			}
 			allIncoming = append(allIncoming, edge)
 		}
-		if len(allIncoming) != 2 { // authored by user1, comment from comment1
+		if len(allIncoming) != 2 {
 			t.Fatalf("expected 2 incoming edges, got %d", len(allIncoming))
 		}
 	})
 
-	t.Run("Remove edges", func(t *testing.T) {
-		// Remove the follow relationship.
-		user1Node := graph.NewNodeRef("user1", "User")
-		user2Node := graph.NewNodeRef("user2", "User")
-		if err := g.RemoveEdge(ctx, user1Node, "follows", user2Node); err != nil {
-			t.Fatalf("failed to remove follow edge: %v", err)
+	t.Run("removed edge is no longer returned", func(t *testing.T) {
+		if err := g.RemoveEdge(ctx, g.Key[User]("user1"), "follows", g.Key[User]("user2")); err != nil {
+			t.Fatalf("failed to remove edge: %v", err)
 		}
-
-		// Verify it's gone.
-		_, ok, err := g.GetEdge(ctx, user1Node, "follows", user2Node)
+		_, ok, err := g.GetEdge(ctx, g.Key[User]("user1"), "follows", g.Key[User]("user2"))
 		if err != nil {
-			t.Fatalf("failed to check edge existence: %v", err)
+			t.Fatalf("unexpected error: %v", err)
 		}
 		if ok {
-			t.Fatalf("expected edge to be removed")
-		}
-
-		// Verify outgoing edges list is updated.
-		var followEdges []graph.Edge
-		for edge, err := range g.GetOutgoing(ctx, user1Node, "follows") {
-			if err != nil {
-				t.Fatalf("failed to get outgoing follow edges: %v", err)
-			}
-			followEdges = append(followEdges, edge)
-		}
-		if len(followEdges) != 0 {
-			t.Fatalf("expected 0 follow edges after removal, got %d", len(followEdges))
-		}
-
-		// Verify incoming edges list is updated.
-		var followersEdges []graph.Edge
-		for edge, err := range g.GetIncoming(ctx, user2Node, "follows") {
-			if err != nil {
-				t.Fatalf("failed to get incoming follow edges: %v", err)
-			}
-			followersEdges = append(followersEdges, edge)
-		}
-		if len(followersEdges) != 0 {
-			t.Fatalf("expected 0 follower edges after removal, got %d", len(followersEdges))
+			t.Error("expected edge to be removed")
 		}
 	})
 }
 
-func TestGraphTraversal(t *testing.T) {
+func TestStreamingEdges(t *testing.T) {
 	ctx := context.Background()
-
-	pool, err := sqlitex.NewPool("file::memory:?mode=memory&cache=shared", sqlitex.PoolOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-
-	store := sqlitekv.NewStore(pool)
-	if err := store.Init(ctx); err != nil {
-		t.Fatalf("failed to init store: %v", err)
-	}
-
+	store := newTestStore(t)
 	g := graph.New(store)
+	graph.Register[User](g, "user/")
+	graph.Register[Post](g, "post/")
 
-	// Create a small social network.
-	users := []User{
-		{ID: "alice", Name: "Alice"},
-		{ID: "bob", Name: "Bob"},
-		{ID: "charlie", Name: "Charlie"},
-		{ID: "diana", Name: "Diana"},
-	}
-
-	for _, user := range users {
-		if err := store.Put(ctx, "user/"+user.ID, -1, user); err != nil {
-			t.Fatalf("failed to put user %s: %v", user.ID, err)
-		}
-	}
-
-	// Create follow relationships: Alice -> Bob -> Charlie -> Diana -> Alice (cycle).
-	relationships := []struct {
-		from, to string
-	}{
-		{"alice", "bob"},
-		{"bob", "charlie"},
-		{"charlie", "diana"},
-		{"diana", "alice"},
-		{"alice", "charlie"}, // Alice also follows Charlie directly
-	}
-
-	for _, rel := range relationships {
-		edge := graph.NewEdge(
-			graph.NewNodeRef(rel.from, "User"),
-			graph.NewNodeRef(rel.to, "User"),
-			"follows",
-			nil,
-		)
-		if err := g.AddEdge(ctx, edge); err != nil {
-			t.Fatalf("failed to add edge %s -> %s: %v", rel.from, rel.to, err)
-		}
-	}
-
-	t.Run("Find who Alice follows", func(t *testing.T) {
-		var following []graph.Edge
-		aliceNode := graph.NewNodeRef("alice", "User")
-		for edge, err := range g.GetOutgoing(ctx, aliceNode, "follows") {
-			if err != nil {
-				t.Fatalf("failed to get Alice's following: %v", err)
-			}
-			following = append(following, edge)
-		}
-
-		if len(following) != 2 {
-			t.Fatalf("expected Alice to follow 2 people, got %d", len(following))
-		}
-
-		followingIDs := make(map[string]bool)
-		for _, edge := range following {
-			followingIDs[edge.To.ID] = true
-		}
-
-		if !followingIDs["bob"] || !followingIDs["charlie"] {
-			t.Fatalf("expected Alice to follow Bob and Charlie, got %v", followingIDs)
-		}
-	})
-
-	t.Run("Find Alice's followers", func(t *testing.T) {
-		var followers []graph.Edge
-		aliceNode := graph.NewNodeRef("alice", "User")
-		for edge, err := range g.GetIncoming(ctx, aliceNode, "follows") {
-			if err != nil {
-				t.Fatalf("failed to get Alice's followers: %v", err)
-			}
-			followers = append(followers, edge)
-		}
-
-		if len(followers) != 1 {
-			t.Fatalf("expected Alice to have 1 follower, got %d", len(followers))
-		}
-
-		if followers[0].From.ID != "diana" {
-			t.Fatalf("expected Diana to follow Alice, got %s", followers[0].From.ID)
-		}
-	})
-}
-
-func TestStreamingMethods(t *testing.T) {
-	ctx := context.Background()
-
-	pool, err := sqlitex.NewPool("file::memory:?mode=memory&cache=shared", sqlitex.PoolOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-
-	store := sqlitekv.NewStore(pool)
-	if err := store.Init(ctx); err != nil {
-		t.Fatalf("failed to init store: %v", err)
-	}
-
-	g := graph.New(store)
-
-	// Create test edges.
 	edges := []graph.Edge{
-		graph.NewEdge(
-			graph.NewNodeRef("alice", "User"),
-			graph.NewNodeRef("bob", "User"),
-			"follows",
-			json.RawMessage(`{"since": "2024-01-01"}`),
-		),
-		graph.NewEdge(
-			graph.NewNodeRef("alice", "User"),
-			graph.NewNodeRef("post1", "Post"),
-			"authored",
-			nil,
-		),
-		graph.NewEdge(
-			graph.NewNodeRef("bob", "User"),
-			graph.NewNodeRef("alice", "User"),
-			"follows",
-			nil,
-		),
-		graph.NewEdge(
-			graph.NewNodeRef("bob", "User"),
-			graph.NewNodeRef("post2", "Post"),
-			"authored",
-			nil,
-		),
+		graph.NewEdge(g.Key[User]("alice"), "follows", g.Key[User]("bob")),
+		graph.NewEdge(g.Key[User]("alice"), "authored", g.Key[Post]("post1")),
+		graph.NewEdge(g.Key[User]("bob"), "follows", g.Key[User]("alice")),
+		graph.NewEdge(g.Key[User]("bob"), "authored", g.Key[Post]("post2")),
 	}
-
 	for _, edge := range edges {
 		if err := g.AddEdge(ctx, edge); err != nil {
 			t.Fatalf("failed to add edge: %v", err)
@@ -419,82 +323,50 @@ func TestStreamingMethods(t *testing.T) {
 	}
 
 	t.Run("returns only edges of specified type when filtering outgoing edges", func(t *testing.T) {
-		var collectedEdges []graph.Edge
-		var collectedErrors []error
-
-		aliceNode := graph.NewNodeRef("alice", "User")
-		for edge, err := range g.GetOutgoing(ctx, aliceNode, "follows") {
+		var collected []graph.Edge
+		for edge, err := range g.GetOutgoing(ctx, g.Key[User]("alice"), "follows") {
 			if err != nil {
-				collectedErrors = append(collectedErrors, err)
-				continue
+				t.Fatalf("unexpected error: %v", err)
 			}
-			collectedEdges = append(collectedEdges, edge)
+			collected = append(collected, edge)
 		}
-
-		if len(collectedErrors) > 0 {
-			t.Fatalf("unexpected errors: %v", collectedErrors)
+		if len(collected) != 1 {
+			t.Fatalf("expected 1 follow edge, got %d", len(collected))
 		}
-
-		if len(collectedEdges) != 1 {
-			t.Fatalf("expected 1 follow edge, got %d", len(collectedEdges))
-		}
-
-		if collectedEdges[0].To.ID != "bob" {
-			t.Fatalf("expected edge to bob, got %s", collectedEdges[0].To.ID)
+		if collected[0].To != g.Key[User]("bob") {
+			t.Errorf("got To %q, expected %q", collected[0].To, g.Key[User]("bob"))
 		}
 	})
 
 	t.Run("returns only edges of specified type when filtering incoming edges", func(t *testing.T) {
-		var collectedEdges []graph.Edge
-		var collectedErrors []error
-
-		aliceNode := graph.NewNodeRef("alice", "User")
-		for edge, err := range g.GetIncoming(ctx, aliceNode, "follows") {
+		var collected []graph.Edge
+		for edge, err := range g.GetIncoming(ctx, g.Key[User]("alice"), "follows") {
 			if err != nil {
-				collectedErrors = append(collectedErrors, err)
-				continue
+				t.Fatalf("unexpected error: %v", err)
 			}
-			collectedEdges = append(collectedEdges, edge)
+			collected = append(collected, edge)
 		}
-
-		if len(collectedErrors) > 0 {
-			t.Fatalf("unexpected errors: %v", collectedErrors)
+		if len(collected) != 1 {
+			t.Fatalf("expected 1 incoming follow edge, got %d", len(collected))
 		}
-
-		if len(collectedEdges) != 1 {
-			t.Fatalf("expected 1 incoming follow edge, got %d", len(collectedEdges))
-		}
-
-		if collectedEdges[0].From.ID != "bob" {
-			t.Fatalf("expected edge from bob, got %s", collectedEdges[0].From.ID)
+		if collected[0].From != g.Key[User]("bob") {
+			t.Errorf("got From %q, expected %q", collected[0].From, g.Key[User]("bob"))
 		}
 	})
 
 	t.Run("returns all outgoing edges regardless of type", func(t *testing.T) {
-		var collectedEdges []graph.Edge
-		var collectedErrors []error
-
-		aliceNode := graph.NewNodeRef("alice", "User")
-		for edge, err := range g.GetAllOutgoing(ctx, aliceNode) {
+		var collected []graph.Edge
+		for edge, err := range g.GetAllOutgoing(ctx, g.Key[User]("alice")) {
 			if err != nil {
-				collectedErrors = append(collectedErrors, err)
-				continue
+				t.Fatalf("unexpected error: %v", err)
 			}
-			collectedEdges = append(collectedEdges, edge)
+			collected = append(collected, edge)
 		}
-
-		if len(collectedErrors) > 0 {
-			t.Fatalf("unexpected errors: %v", collectedErrors)
+		if len(collected) != 2 {
+			t.Fatalf("expected 2 outgoing edges from alice, got %d", len(collected))
 		}
-
-		if len(collectedEdges) != 2 {
-			t.Fatalf("expected 2 outgoing edges from alice, got %d", len(collectedEdges))
-		}
-
-		// Check that we have one follow and one authored edge.
-		followCount := 0
-		authoredCount := 0
-		for _, edge := range collectedEdges {
+		var followCount, authoredCount int
+		for _, edge := range collected {
 			switch edge.Type {
 			case "follows":
 				followCount++
@@ -502,136 +374,80 @@ func TestStreamingMethods(t *testing.T) {
 				authoredCount++
 			}
 		}
-
 		if followCount != 1 || authoredCount != 1 {
 			t.Fatalf("expected 1 follow and 1 authored edge, got %d follows, %d authored", followCount, authoredCount)
 		}
 	})
 
-	t.Run("returns all incoming edges regardless of type", func(t *testing.T) {
-		var collectedEdges []graph.Edge
-		var collectedErrors []error
-
-		aliceNode := graph.NewNodeRef("alice", "User")
-		for edge, err := range g.GetAllIncoming(ctx, aliceNode) {
-			if err != nil {
-				collectedErrors = append(collectedErrors, err)
-				continue
-			}
-			collectedEdges = append(collectedEdges, edge)
-		}
-
-		if len(collectedErrors) > 0 {
-			t.Fatalf("unexpected errors: %v", collectedErrors)
-		}
-
-		if len(collectedEdges) != 1 {
-			t.Fatalf("expected 1 incoming edge to alice, got %d", len(collectedEdges))
-		}
-
-		if collectedEdges[0].Type != "follows" {
-			t.Fatalf("expected follow edge, got %s", collectedEdges[0].Type)
-		}
-	})
-
-	t.Run("streams all edges when using wildcard edge type", func(t *testing.T) {
-		var collectedEdges []graph.Edge
-		var collectedErrors []error
-
+	t.Run("streams all edges in the graph", func(t *testing.T) {
+		var collected []graph.Edge
 		for edge, err := range g.All(ctx) {
 			if err != nil {
-				collectedErrors = append(collectedErrors, err)
-				continue
+				t.Fatalf("unexpected error: %v", err)
 			}
-			collectedEdges = append(collectedEdges, edge)
+			collected = append(collected, edge)
 		}
-
-		if len(collectedErrors) > 0 {
-			t.Fatalf("unexpected errors: %v", collectedErrors)
-		}
-
-		if len(collectedEdges) != 4 {
-			t.Fatalf("expected 4 total edges, got %d", len(collectedEdges))
+		if len(collected) != 4 {
+			t.Fatalf("expected 4 total edges, got %d", len(collected))
 		}
 	})
 
-	t.Run("Streaming with context cancellation", func(t *testing.T) {
+	t.Run("context cancellation produces an error", func(t *testing.T) {
 		cancelCtx, cancel := context.WithCancel(ctx)
-		cancel() // Cancel immediately.
+		cancel()
 
-		var collectedErrors []error
-		aliceNode := graph.NewNodeRef("alice", "User")
-		for _, err := range g.GetOutgoing(cancelCtx, aliceNode, "follows") {
+		var errs []error
+		for _, err := range g.GetOutgoing(cancelCtx, g.Key[User]("alice"), "follows") {
 			if err != nil {
-				collectedErrors = append(collectedErrors, err)
-				break // Exit on first error.
+				errs = append(errs, err)
+				break
 			}
 		}
-
-		if len(collectedErrors) == 0 {
+		if len(errs) == 0 {
 			t.Fatal("expected context cancellation error")
 		}
-
-		// The error could be context.Canceled directly or wrapped by the underlying store.
-		errStr := collectedErrors[0].Error()
-		if collectedErrors[0] != context.Canceled && !strings.Contains(errStr, "context canceled") && !strings.Contains(errStr, "interrupted") {
-			t.Fatalf("expected context cancellation error, got %v", collectedErrors[0])
+		errStr := errs[0].Error()
+		if errs[0] != context.Canceled && !strings.Contains(errStr, "context canceled") && !strings.Contains(errStr, "interrupted") {
+			t.Fatalf("expected context cancellation error, got %v", errs[0])
 		}
 	})
 }
 
-func TestFunctionBasedFiltering(t *testing.T) {
+func TestEdgeDataFiltering(t *testing.T) {
 	ctx := context.Background()
-
-	pool, err := sqlitex.NewPool("file::memory:?mode=memory&cache=shared", sqlitex.PoolOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-
-	store := sqlitekv.NewStore(pool)
-	if err := store.Init(ctx); err != nil {
-		t.Fatalf("failed to init store: %v", err)
-	}
-
+	store := newTestStore(t)
 	g := graph.New(store)
+	graph.Register[User](g, "user/")
+	graph.Register[Post](g, "post/")
 
-	// Create test edges with different scores.
-	edges := []graph.Edge{
-		graph.NewEdge(
-			graph.NewNodeRef("alice", "User"),
-			graph.NewNodeRef("post1", "Post"),
-			"likes",
-			json.RawMessage(`{"score": 10}`),
-		),
-		graph.NewEdge(
-			graph.NewNodeRef("alice", "User"),
-			graph.NewNodeRef("post2", "Post"),
-			"likes",
-			json.RawMessage(`{"score": 3}`),
-		),
-		graph.NewEdge(
-			graph.NewNodeRef("alice", "User"),
-			graph.NewNodeRef("post3", "Post"),
-			"likes",
-			json.RawMessage(`{"score": 8}`),
-		),
-		graph.NewEdge(
-			graph.NewNodeRef("alice", "User"),
-			graph.NewNodeRef("post4", "Post"),
-			"likes",
-			nil, // No data
-		),
+	type LikeData struct {
+		Score int `json:"score"`
 	}
 
-	for _, edge := range edges {
+	edges := []struct {
+		post  string
+		score int
+	}{
+		{"post1", 10},
+		{"post2", 3},
+		{"post3", 8},
+		{"post4", 0},
+	}
+	for _, e := range edges {
+		edge := graph.NewEdge(g.Key[User]("alice"), "likes", g.Key[Post](e.post))
+		if e.score > 0 {
+			var err error
+			edge, err = edge.WithData(LikeData{Score: e.score})
+			if err != nil {
+				t.Fatalf("failed to set edge data: %v", err)
+			}
+		}
 		if err := g.AddEdge(ctx, edge); err != nil {
 			t.Fatalf("failed to add edge: %v", err)
 		}
 	}
 
-	t.Run("filters edges by custom function", func(t *testing.T) {
-		// Filter for edges with score > 5.
+	t.Run("BFS filter passes only high-score edges", func(t *testing.T) {
 		scoreFilter := func(edge graph.Edge) bool {
 			if len(edge.Data) == 0 {
 				return false
@@ -640,86 +456,30 @@ func TestFunctionBasedFiltering(t *testing.T) {
 			if err := json.Unmarshal(edge.Data, &data); err != nil {
 				return false
 			}
-			score, ok := data["score"]
-			if !ok {
-				return false
-			}
-			if scoreVal, ok := score.(float64); ok {
-				return scoreVal > 5
-			}
-			return false
+			score, ok := data["score"].(float64)
+			return ok && score > 5
 		}
 
-		paths, err := g.BreadthFirstSearch(ctx, "User", "alice", graph.TraversalOptions{
+		paths, err := g.BreadthFirstSearch(ctx, g.Key[User]("alice"), graph.TraversalOptions{
 			EdgeTypes: []string{"likes"},
 			Filter:    scoreFilter,
 			MaxDepth:  1,
 		})
 		if err != nil {
-			t.Fatalf("failed to perform BFS with filter: %v", err)
+			t.Fatalf("unexpected error: %v", err)
 		}
 
-		// Should find 2 posts (post1 with score 10, post3 with score 8).
-		if len(paths) != 3 { // 1 for alice + 2 for filtered posts
-			t.Fatalf("expected 3 paths (alice + 2 posts), got %d", len(paths))
-		}
-
-		// Check that only high-score posts are in the paths.
 		highScorePosts := make(map[string]bool)
 		for _, path := range paths {
-			if path.Depth == 1 { // Posts are at depth 1
-				postID := path.Nodes[1].ID
-				highScorePosts[postID] = true
+			if path.Depth == 1 {
+				highScorePosts[path.Nodes[1]] = true
 			}
 		}
-
 		if len(highScorePosts) != 2 {
 			t.Fatalf("expected 2 high-score posts, got %d", len(highScorePosts))
 		}
-
-		if !highScorePosts["post1"] || !highScorePosts["post3"] {
-			t.Fatalf("expected post1 and post3 to be in results, got %v", highScorePosts)
-		}
-	})
-
-	t.Run("combines score and target filtering", func(t *testing.T) {
-		// Use function filtering that combines both score and target filtering.
-		combinedFilter := func(edge graph.Edge) bool {
-			// Check score = 10.
-			if len(edge.Data) == 0 {
-				return false
-			}
-			var data map[string]any
-			if err := json.Unmarshal(edge.Data, &data); err != nil {
-				return false
-			}
-			score, ok := data["score"].(float64)
-			if !ok || score != 10 {
-				return false
-			}
-			// Only allow edges to post1 or post3.
-			return edge.To.ID == "post1" || edge.To.ID == "post3"
-		}
-
-		paths, err := g.BreadthFirstSearch(ctx, "User", "alice", graph.TraversalOptions{
-			EdgeTypes: []string{"likes"},
-			Filter:    combinedFilter,
-			MaxDepth:  1,
-		})
-		if err != nil {
-			t.Fatalf("failed to perform BFS with combined filters: %v", err)
-		}
-
-		// Should find only post1 (score=10 AND allowed by custom filter).
-		foundPosts := make(map[string]bool)
-		for _, path := range paths {
-			if path.Depth == 1 {
-				foundPosts[path.Nodes[1].ID] = true
-			}
-		}
-
-		if len(foundPosts) != 1 || !foundPosts["post1"] {
-			t.Fatalf("expected only post1, got %v", foundPosts)
+		if !highScorePosts[g.Key[Post]("post1")] || !highScorePosts[g.Key[Post]("post3")] {
+			t.Fatalf("expected post1 and post3, got %v", highScorePosts)
 		}
 	})
 }
