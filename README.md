@@ -672,6 +672,22 @@ golangci-lint run
 nix develop
 ```
 
+### nix-check
+
+Run the hermetic build, lint, and unit-test checks.
+
+```bash
+nix flake check
+```
+
+### test-shell
+
+Enter the minimal Go toolchain shell used by service-backed integration tests.
+
+```bash
+nix develop .#test
+```
+
 ### update-version
 
 ```bash
