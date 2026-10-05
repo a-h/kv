@@ -41,10 +41,7 @@ func (c *GraphViewCommand) outputDot(ctx context.Context, gr *graph.Graph) error
 	fmt.Println("  node [shape=box, style=rounded];")
 	fmt.Println()
 
-	edgeIterator, err := c.getEdgeIterator(ctx, gr)
-	if err != nil {
-		return err
-	}
+	edgeIterator := c.getEdgeIterator(ctx, gr)
 
 	// DOT format requires all node declarations before any edge lines,
 	// so we collect unique nodes in a first pass, then output edges in a second.
@@ -93,10 +90,7 @@ func (c *GraphViewCommand) outputDot(ctx context.Context, gr *graph.Graph) error
 func (c *GraphViewCommand) outputMermaid(ctx context.Context, gr *graph.Graph) error {
 	fmt.Println("graph LR")
 
-	edgeIterator, err := c.getEdgeIterator(ctx, gr)
-	if err != nil {
-		return err
-	}
+	edgeIterator := c.getEdgeIterator(ctx, gr)
 
 	const maxEdges = 10000
 	var edgeCount int
@@ -126,11 +120,11 @@ func (c *GraphViewCommand) outputMermaid(ctx context.Context, gr *graph.Graph) e
 	return nil
 }
 
-func (c *GraphViewCommand) getEdgeIterator(ctx context.Context, gr *graph.Graph) (func() iter.Seq2[graph.Edge, error], error) {
+func (c *GraphViewCommand) getEdgeIterator(ctx context.Context, gr *graph.Graph) func() iter.Seq2[graph.Edge, error] {
 	if c.Key == "*" {
 		return func() iter.Seq2[graph.Edge, error] {
 			return gr.All(ctx)
-		}, nil
+		}
 	}
 
 	return func() iter.Seq2[graph.Edge, error] {
@@ -154,5 +148,5 @@ func (c *GraphViewCommand) getEdgeIterator(ctx context.Context, gr *graph.Graph)
 				}
 			}
 		}
-	}, nil
+	}
 }

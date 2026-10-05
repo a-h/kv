@@ -225,9 +225,6 @@ func TestGraphQueries(t *testing.T) {
 	graph.Register[User](g, "user/")
 	graph.Register[Post](g, "product/")
 
-	type Product struct{ ID string }
-	type Category struct{ ID string }
-
 	for _, id := range []string{"user1", "user2", "user3"} {
 		if err := store.Put(ctx, "user/"+id, -1, map[string]any{"id": id}); err != nil {
 			t.Fatalf("failed to put user: %v", err)

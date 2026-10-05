@@ -43,6 +43,10 @@ linters:
         - G504
         - G505
         - G601
+    staticcheck:
+      checks:
+        - all
+        - -SA4023
     revive:
       rules:
         - name: exported

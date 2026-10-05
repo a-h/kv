@@ -1,6 +1,7 @@
 {
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixos-unstable";
     gitignore = {
       url = "github:hercules-ci/gitignore.nix";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -15,6 +16,7 @@
     {
       self,
       nixpkgs,
+      nixpkgs-unstable,
       gitignore,
       version,
     }:
@@ -32,14 +34,20 @@
           system:
           f {
             system = system;
-            pkgs = import nixpkgs {
-              inherit system;
-              overlays = [
-                (final: prev: {
-                  version = version.packages.${system}.default;
-                })
-              ];
-            };
+            pkgs =
+              let
+                pkgs-unstable = import nixpkgs-unstable { inherit system; };
+              in
+              import nixpkgs {
+                inherit system;
+                overlays = [
+                  (final: prev: {
+                    golangci-lint = pkgs-unstable.golangci-lint;
+                    gopls = pkgs-unstable.gopls;
+                    version = version.packages.${system}.default;
+                  })
+                ];
+              };
           }
         );
 
@@ -50,11 +58,12 @@
           pkgs,
           system,
         }:
-        pkgs.buildGoModule {
+        (pkgs.buildGoModule.override {
+          go = pkgs.go_1_27;
+        }) {
           name = name;
           pname = name;
           src = gitignore.lib.gitignoreSource ./.;
-          go = pkgs.go_1_27;
           subPackages = [ "cmd/kv" ];
           vendorHash = "sha256-bIox3vT4qyp1B5/63CiWZ2Xz54LJxfsfMvUbdYQY5Wc=";
           env = {
@@ -106,28 +115,35 @@
         };
 
       # Development tools used.
-      devTools = { system, pkgs }: [
-        pkgs.sqlite
-        pkgs.crane
-        pkgs.gh
-        pkgs.git
-        # To visualize graph output.
-        pkgs.graphviz
-        # Go tooling.
-        pkgs.go_1_27
-        pkgs.gopls
-        pkgs.golangci-lint
-        pkgs.gosec
-        # Task runner.
-        pkgs.xc
-        pkgs.version
-        # Database tools.
-        pkgs.rqlite # Distributed sqlite.
-        pkgs.postgresql # PostgreSQL. Comes with `psql -h localhost -u postgres` and password `secret` as per the README.md file.
-        pkgs.nats-server # NATS server for JetStream.
-        pkgs.natscli # NATS CLI for testing and monitoring NATS server.
-        pkgs.process-compose # Process orchestrator for local development services.
-      ];
+      devTools =
+        { system, pkgs }:
+        let
+          buildGo127Module = pkgs.buildGoModule.override {
+            go = pkgs.go_1_27;
+          };
+        in
+        [
+          pkgs.sqlite
+          pkgs.crane
+          pkgs.gh
+          pkgs.git
+          # To visualize graph output.
+          pkgs.graphviz
+          # Go tooling.
+          pkgs.go_1_27
+          pkgs.gopls
+          pkgs.golangci-lint
+          pkgs.gosec
+          # Task runner.
+          pkgs.xc
+          pkgs.version
+          # Database tools.
+          pkgs.rqlite # Distributed sqlite.
+          pkgs.postgresql # PostgreSQL. Comes with `psql -h localhost -u postgres` and password `secret` as per the README.md file.
+          pkgs.nats-server # NATS server for JetStream.
+          pkgs.natscli # NATS CLI for testing and monitoring NATS server.
+          pkgs.process-compose # Process orchestrator for local development services.
+        ];
 
       name = "kv";
     in
