@@ -35,7 +35,7 @@ func (re *RqliteExecutor) Exec(ctx context.Context, sql string) error {
 	}
 
 	for i, result := range qr.Results {
-		if result.Error != "" {
+		if result.Error != nil {
 			return fmt.Errorf("sql execution failed: index %d: %s", i, result.Error)
 		}
 	}
@@ -58,7 +58,7 @@ func (re *RqliteExecutor) QueryIntScalar(ctx context.Context, sql string) (int, 
 	if len(results) != 1 {
 		return 0, fmt.Errorf("expected 1 result, got %d", len(results))
 	}
-	if results[0].Error != "" {
+	if results[0].Error != nil {
 		return 0, fmt.Errorf("%s", results[0].Error)
 	}
 	if len(results[0].Values) != 1 {
@@ -93,8 +93,8 @@ func (re *RqliteExecutor) GetVersion(ctx context.Context) (int, error) {
 	if len(results) != 1 {
 		return 0, fmt.Errorf("expected 1 result, got %d", len(results))
 	}
-	if results[0].Error != "" {
-		if strings.Contains(results[0].Error, "no such table") {
+	if results[0].Error != nil {
+		if strings.Contains(results[0].Error.Message, "no such table") {
 			return 0, nil
 		}
 		return 0, fmt.Errorf("%s", results[0].Error)
@@ -138,7 +138,7 @@ func (re *RqliteExecutor) SetVersion(ctx context.Context, migrationSQL string, v
 	}
 
 	for i, result := range qr.Results {
-		if result.Error != "" {
+		if result.Error != nil {
 			return fmt.Errorf("sql execution failed: index %d: %s", i, result.Error)
 		}
 	}
@@ -163,7 +163,7 @@ func (re *RqliteExecutor) AcquireMigrationLock(ctx context.Context) error {
 	}
 
 	for i, result := range qr.Results {
-		if result.Error != "" {
+		if result.Error != nil {
 			return fmt.Errorf("failed to create migration_lock table: index %d: %s", i, result.Error)
 		}
 	}
@@ -177,7 +177,7 @@ func (re *RqliteExecutor) AcquireMigrationLock(ctx context.Context) error {
 	}
 
 	for i, result := range qr.Results {
-		if result.Error != "" {
+		if result.Error != nil {
 			return fmt.Errorf("failed to acquire migration lock: index %d: %s", i, result.Error)
 		}
 	}
@@ -199,7 +199,7 @@ func (re *RqliteExecutor) ReleaseMigrationLock(ctx context.Context) error {
 	}
 
 	for i, result := range qr.Results {
-		if result.Error != "" {
+		if result.Error != nil {
 			return fmt.Errorf("failed to release migration lock: index %d: %s", i, result.Error)
 		}
 	}

@@ -62,7 +62,7 @@ func (rq *Rqlite) Query(ctx context.Context, stmts rqlitehttp.SQLStatements) (ou
 	results := qr.GetQueryResults()
 	outputs = make([][]kv.Record, len(results))
 	for i, result := range results {
-		if result.Error != "" {
+		if result.Error != nil {
 			return nil, fmt.Errorf("query: index %d: %s", i, result.Error)
 		}
 		if err := checkResultColumns(result); err != nil {
@@ -92,7 +92,7 @@ func (rq *Rqlite) QueryStream(ctx context.Context, stmts rqlitehttp.SQLStatement
 	results := qr.GetQueryResults()
 	outputs = make([][]kv.StreamRecord, len(results))
 	for i, result := range results {
-		if result.Error != "" {
+		if result.Error != nil {
 			return nil, fmt.Errorf("query: index %d: %s", i, result.Error)
 		}
 		if err := checkResultColumnsStream(result); err != nil {
@@ -126,7 +126,7 @@ func (rq *Rqlite) QueryScalarInt64(ctx context.Context, sql string, params map[s
 	if len(results) != 1 {
 		return 0, fmt.Errorf("expected 1 result, got %d", len(results))
 	}
-	if results[0].Error != "" {
+	if results[0].Error != nil {
 		return 0, fmt.Errorf("%s", results[0].Error)
 	}
 	if len(results[0].Values) != 1 {
@@ -244,8 +244,8 @@ func (rq *Rqlite) Mutate(ctx context.Context, stmts rqlitehttp.SQLStatements) (r
 	rowsAffected = make([]int, len(stmts))
 	errs := make([]error, len(stmts))
 	for i, result := range qr.Results {
-		if result.Error != "" {
-			if result.Error == "NOT NULL constraint failed: kv.version" {
+		if result.Error != nil {
+			if result.Error.Message == "NOT NULL constraint failed: kv.version" {
 				errs[i] = kv.ErrVersionMismatch
 				continue
 			}

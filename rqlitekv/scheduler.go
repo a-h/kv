@@ -62,8 +62,8 @@ func (rq *Rqlite) Get(ctx context.Context, id string) (task kv.Task, ok bool, er
 		return task, false, fmt.Errorf("task get: %w", err)
 	}
 
-	if hasErr, idx, msg := qr.HasError(); hasErr {
-		return task, false, fmt.Errorf("task get: index %d: %s", idx, msg)
+	if err := qr.Err(); err != nil {
+		return task, false, fmt.Errorf("task get: %w", err)
 	}
 	getResults := qr.GetQueryResults()
 	if len(getResults) == 0 || len(getResults[0].Values) == 0 {
@@ -99,8 +99,8 @@ func (rq *Rqlite) List(ctx context.Context, status kv.TaskStatus, name string, o
 		return nil, fmt.Errorf("task list: %w", err)
 	}
 
-	if hasErr, idx, msg := qr.HasError(); hasErr {
-		return nil, fmt.Errorf("task list: index %d: %s", idx, msg)
+	if err := qr.Err(); err != nil {
+		return nil, fmt.Errorf("task list: %w", err)
 	}
 	listResults := qr.GetQueryResults()
 	if len(listResults) == 0 {
@@ -217,8 +217,8 @@ func (rq *Rqlite) Lock(ctx context.Context, runnerID string, lockDuration time.D
 		return task, false, fmt.Errorf("task get next pending: find: %w", err)
 	}
 
-	if hasErr, idx, msg := qr.HasError(); hasErr {
-		return task, false, fmt.Errorf("task get next pending: find: index %d: %s", idx, msg)
+	if err := qr.Err(); err != nil {
+		return task, false, fmt.Errorf("task get next pending: find: %w", err)
 	}
 	findResults := qr.GetQueryResults()
 	if len(findResults) == 0 || len(findResults[0].Values) == 0 {
@@ -273,8 +273,8 @@ where id = :id
 		return task, false, fmt.Errorf("task get next pending: get: %w", err)
 	}
 
-	if hasErr, idx, msg := qr.HasError(); hasErr {
-		return task, false, fmt.Errorf("task get next pending: get: index %d: %s", idx, msg)
+	if err := qr.Err(); err != nil {
+		return task, false, fmt.Errorf("task get next pending: get: %w", err)
 	}
 	lockGetResults := qr.GetQueryResults()
 	if len(lockGetResults) == 0 || len(lockGetResults[0].Values) == 0 {

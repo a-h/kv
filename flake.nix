@@ -1,6 +1,6 @@
 {
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
     nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixos-unstable";
     gitignore = {
       url = "github:hercules-ci/gitignore.nix";
@@ -58,27 +58,24 @@
           pkgs,
           system,
         }:
-        (pkgs.buildGoModule.override {
-          go = pkgs.go_1_27;
-        })
-          {
-            name = name;
-            pname = name;
-            src = gitignore.lib.gitignoreSource ./.;
-            subPackages = [ "cmd/kv" ];
-            vendorHash = "sha256-bIox3vT4qyp1B5/63CiWZ2Xz54LJxfsfMvUbdYQY5Wc=";
-            env = {
-              CGO_ENABLED = 0;
-            };
-            flags = [
-              "-trimpath"
-            ];
-            ldflags = [
-              "-s"
-              "-w"
-              "-extldflags -static"
-            ];
+        pkgs.buildGoModule {
+          name = name;
+          pname = name;
+          src = gitignore.lib.gitignoreSource ./.;
+          subPackages = [ "cmd/kv" ];
+          vendorHash = "sha256-sUXCUgLaeqpIR6fijr0O/haZi6S+1LLWsF15fahEwm0=";
+          env = {
+            CGO_ENABLED = 0;
           };
+          flags = [
+            "-trimpath"
+          ];
+          ldflags = [
+            "-s"
+            "-w"
+            "-extldflags -static"
+          ];
+        };
 
       # Build Docker containers.
       dockerUser =
@@ -136,8 +133,6 @@
             pkgs.crane
             pkgs.gh
             pkgs.git
-            # To visualize graph output.
-            pkgs.graphviz
             pkgs.gopls
             pkgs.gosec
             # Task runner.
@@ -161,26 +156,23 @@
           command,
           pkgs,
         }:
-        (pkgs.buildGoModule.override {
-          go = pkgs.go_1_27;
-        })
-          {
-            pname = name;
-            version = "0";
-            src = gitignore.lib.gitignoreSource ./.;
-            vendorHash = "sha256-bIox3vT4qyp1B5/63CiWZ2Xz54LJxfsfMvUbdYQY5Wc=";
-            nativeBuildInputs = packages pkgs;
-            buildPhase = ":";
-            doCheck = true;
-            checkPhase = ''
-              export HOME="$TMPDIR"
-              export XDG_CACHE_HOME="$TMPDIR/cache"
-              export GOCACHE="$TMPDIR/go-cache"
-              export GOFLAGS="-mod=vendor"
-              ${command}
-            '';
-            installPhase = "touch $out";
-          };
+        pkgs.buildGoModule {
+          pname = name;
+          version = "0";
+          src = gitignore.lib.gitignoreSource ./.;
+          vendorHash = "sha256-sUXCUgLaeqpIR6fijr0O/haZi6S+1LLWsF15fahEwm0=";
+          nativeBuildInputs = packages pkgs;
+          buildPhase = ":";
+          doCheck = true;
+          checkPhase = ''
+            export HOME="$TMPDIR"
+            export XDG_CACHE_HOME="$TMPDIR/cache"
+            export GOCACHE="$TMPDIR/go-cache"
+            export GOFLAGS="-mod=vendor"
+            ${command}
+          '';
+          installPhase = "touch $out";
+        };
 
       name = "kv";
     in
